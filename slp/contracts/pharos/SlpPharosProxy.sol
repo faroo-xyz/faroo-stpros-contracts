@@ -21,7 +21,7 @@ import {EnumerableSet} from "@openzeppelin/contracts/utils/structs/EnumerableSet
 
 /// @title SlpPharosProxy
 /// @notice A contract that manages Pharos's bonding, unbonding, claiming, and transferring back assets
-///         for whitelisted poolIds using a specified collateral token and a Hyperbridge handler.
+///         with new delegation limited to approved poolIds.
 /// @author Bifrost Team
 contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUpgradeable {
     using EnumerableSet for EnumerableSet.Bytes32Set;
@@ -124,6 +124,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     error InvalidRewardAccounting();
     error InvalidRewardAmount();
     error RewardClaimBlockNotPassed();
+    error DirectCompoundingDisabled(bytes32 poolId);
 
     constructor() {
         _disableInitializers();
@@ -174,8 +175,8 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
 
     /// @notice Registers a pool id to the whitelist.
     /// @param poolId The pool id to be registered.
-    /// @dev Only accounts with the WHITELIST_ROLE can call this function.
-    function registerPoolId(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) {
+    /// @dev Only accounts with the DEFAULT_ADMIN_ROLE can call this function.
+    function registerPoolId(bytes32 poolId) external nonReentrant onlyRole(DEFAULT_ADMIN_ROLE) {
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
         require($._poolIds.add(poolId), PoolIdAlreadyRegistered());
 
@@ -184,8 +185,8 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
 
     /// @notice Unregisters a pool id from the whitelist.
     /// @param poolId The pool id to be unregistered.
-    /// @dev Only accounts with the WHITELIST_ROLE can call this function.
-    function unregisterPoolId(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) {
+    /// @dev Only accounts with the DEFAULT_ADMIN_ROLE can call this function.
+    function unregisterPoolId(bytes32 poolId) external nonReentrant onlyRole(DEFAULT_ADMIN_ROLE) {
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
         require($._poolIds.remove(poolId), PoolIdNotRegistered());
 
@@ -245,7 +246,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @dev Unbonding will trigger a cooldown period defined by Pharos, after which the collateral can be claimed.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     /// @dev pooId unbond should waiting about 14 days on mainnet before claiming
-    function unbond(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) checkPoolIdExists(poolId) {
+    function unbond(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) {
         (uint256 amount, uint256 unlockEpoch) = STAKING.undelegate(poolId);
 
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
@@ -257,14 +258,13 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @notice Unbonds collateral from multiple validator pools in a single transaction.
     /// @param poolIds The pool ids of the validators from which collateral will be unbonded.
     /// @dev Unbonding will trigger a cooldown period defined by Pharos, after which the collateral can be claimed.
-    /// @dev Emits one Unbonded event per pool; the call reverts entirely if any pool id is not registered.
+    /// @dev Emits one Unbonded event per pool; any native failure reverts the entire batch.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     function batchUnbond(bytes32[] calldata poolIds) external nonReentrant onlyRole(WHITELIST_ROLE) {
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
         uint256 totalAmount = 0;
 
         for (uint256 i = 0; i < poolIds.length; ++i) {
-            require($._poolIds.contains(poolIds[i]), PoolIdNotRegistered());
             (uint256 amount, uint256 unlockEpoch) = STAKING.undelegate(poolIds[i]);
             totalAmount += amount;
 
@@ -278,7 +278,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @param poolId The pool id of the validator from which collateral will be claimed.
     /// @dev The collateral can only be claimed after the unlock epoch has been reached.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
-    function claim(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) checkPoolIdExists(poolId) {
+    function claim(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) {
         uint256 beforeClaimBalance = address(this).balance;
         STAKING.claimStake(poolId);
         uint256 afterClaimBalance = address(this).balance;
@@ -290,14 +290,11 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @notice Claims collateral from multiple validator pools after their unbonding cooldown periods have passed.
     /// @param poolIds The pool ids of the validators from which collateral will be claimed.
     /// @dev The collateral can only be claimed after each pool's unlock epoch has been reached; the call
-    ///      reverts entirely if any pool id is not registered or any single claim fails.
+    ///      reverts entirely if any single claim fails.
     /// @dev Emits one Claimed event per pool.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     function batchClaim(bytes32[] calldata poolIds) external nonReentrant onlyRole(WHITELIST_ROLE) {
-        SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
-
         for (uint256 i = 0; i < poolIds.length; ++i) {
-            require($._poolIds.contains(poolIds[i]), PoolIdNotRegistered());
             uint256 beforeClaimBalance = address(this).balance;
             STAKING.claimStake(poolIds[i]);
             uint256 afterClaimBalance = address(this).balance;
@@ -315,7 +312,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @dev The claimed amount is accumulated in `totalRewardClaimed` for reconciliation.
     /// @dev Reverts (from Pharos) with "No rewards to claim" if the pool has no claimable reward.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
-    function claimReward(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) checkPoolIdExists(poolId) {
+    function claimReward(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) {
         uint256 rewardAmount = STAKING.claimReward(poolId);
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
         $._totalRewardClaimed += rewardAmount;
@@ -332,15 +329,13 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     ///      reverting the whole batch, since Pharos' `claimReward` reverts on a zero reward. Skipped pools emit no
     ///      event. The view never over-reports what `claimReward` will settle, so a non-zero check cannot revert;
     ///      it may under-report catch-up rewards of freshly activated stake, which are simply claimed next time.
-    /// @dev Emits one RewardClaimed event per claimed pool. The call still reverts entirely if any pool id is not
-    ///      registered or a claim fails for another reason.
+    /// @dev Emits one RewardClaimed event per claimed pool. Any native failure reverts the entire batch.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     function batchClaimReward(bytes32[] calldata poolIds) external nonReentrant onlyRole(WHITELIST_ROLE) {
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
         uint256 totalRewardAmount = 0;
 
         for (uint256 i = 0; i < poolIds.length; ++i) {
-            require($._poolIds.contains(poolIds[i]), PoolIdNotRegistered());
             if (STAKING.getDelegatorReward(poolIds[i], address(this)) == 0) {
                 continue;
             }
@@ -354,10 +349,10 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         if (totalRewardAmount != 0) $._lastRewardClaimBlock = block.number;
     }
 
-    /// @notice Compounds rewards for a specified validator pool.
-    /// @param poolId The pool id of the validator for which rewards will be compounded.
-    function compoundRewards(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) checkPoolIdExists(poolId) {
-        STAKING.compoundRewards(poolId);
+    /// @notice Direct compounding is disabled. Claim and report rewards before bonding them again.
+    /// @param poolId Pool id supplied by the caller.
+    function compoundRewards(bytes32 poolId) external onlyRole(WHITELIST_ROLE) {
+        revert DirectCompoundingDisabled(poolId);
     }
 
     /// @notice Settles rewards for a specified validator pool.

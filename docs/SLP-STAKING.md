@@ -70,6 +70,9 @@ interval 12,600 seconds, max APR 500,000 ppm. APR allowance can be tighter than 
 
 ## Pool management
 
+The table describes the deployed baseline at the dated pin. See the
+[candidate pool permissions](../slp/README.md#candidate-pool-permissions) for C03.
+
 | Function | Authority |
 |---|---|
 | registerPoolId / unregisterPoolId; bond, unbond, claim and their batches | WHITELIST_ROLE / Keeper |

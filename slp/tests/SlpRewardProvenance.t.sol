@@ -505,12 +505,213 @@ contract SlpRewardProvenanceTest is Test {
         assertEq(oracle.updateCallCount(), 0);
     }
 
+    function test_C03_AdministratorManagesPoolsAndDuplicateErrorsArePreserved() public {
+        assertFalse(slp0.hasRole(slp0.WHITELIST_ROLE(), owner));
+        vm.expectRevert(SlpPharosProxy.PoolIdAlreadyRegistered.selector);
+        vm.prank(owner);
+        slp0.registerPoolId(POOL0);
+
+        vm.expectEmit(true, true, false, false, address(slp0));
+        emit SlpPharosProxy.PoolIdUnRegistered(owner, POOL0);
+        _removePool(POOL0);
+        assertFalse(slp0.isPoolIdRegistered(POOL0));
+        assertTrue(slp1.isPoolIdRegistered(POOL0));
+        vm.expectRevert(SlpPharosProxy.PoolIdNotRegistered.selector);
+        _removePool(POOL0);
+
+        vm.expectEmit(true, true, false, false, address(slp0));
+        emit SlpPharosProxy.PoolIdRegistered(owner, POOL0);
+        vm.prank(owner);
+        slp0.registerPoolId(POOL0);
+        assertTrue(slp0.isPoolIdRegistered(POOL0));
+    }
+
+    function test_C03_KeeperAndOutsiderCannotManagePools() public {
+        address[2] memory callers = [address(this), makeAddr("outsider")];
+        bytes32 adminRole = slp0.DEFAULT_ADMIN_ROLE();
+        for (uint256 i; i < callers.length; ++i) {
+            bytes memory denied = _denied(callers[i], adminRole);
+            vm.startPrank(callers[i]);
+            vm.expectRevert(denied);
+            slp0.registerPoolId(keccak256("unapproved"));
+            vm.expectRevert(denied);
+            slp0.unregisterPoolId(POOL0);
+            vm.stopPrank();
+        }
+        assertTrue(slp0.isPoolIdRegistered(POOL0));
+    }
+
+    function test_C03_RemovedAndNeverApprovedPoolsCannotReceiveNewDelegation() public {
+        _removePool(POOL1);
+        vm.deal(address(slp0), 10 ether);
+        bytes32[2] memory rejected = [POOL1, keccak256("unapproved")];
+        bytes32[] memory pools = _pools();
+        for (uint256 i; i < rejected.length; ++i) {
+            pools[1] = rejected[i];
+            vm.expectRevert(SlpPharosProxy.PoolIdNotRegistered.selector);
+            slp0.bond(rejected[i], 1 ether);
+            vm.expectRevert(SlpPharosProxy.PoolIdNotRegistered.selector);
+            slp0.batchBond(pools, _amounts(1 ether, 1 ether));
+        }
+        assertEq(slp0.totalBonded(), 0);
+        assertEq(address(slp0).balance, 10 ether);
+    }
+
+    function test_C03_RemovedPoolsSupportSingleAndBatchPrincipalExits() public {
+        _removePool(POOL0);
+        _removePool(POOL1);
+        staking.setUndelegateResult(3 ether, 99);
+        staking.setClaimStakeAmount(3 ether);
+        vm.deal(STAKING, 9 ether);
+
+        vm.expectEmit(true, true, true, true, address(slp0));
+        emit SlpPharosProxy.Unbonded(address(this), POOL0, 3 ether, 99);
+        slp0.unbond(POOL0);
+        slp0.batchUnbond(_pools());
+        assertEq(slp0.totalUnbonded(), 9 ether);
+
+        vm.expectEmit(true, true, false, true, address(slp0));
+        emit SlpPharosProxy.Claimed(address(this), POOL0, 3 ether);
+        slp0.claim(POOL0);
+        slp0.batchClaim(_pools());
+        assertEq(address(slp0).balance, 9 ether);
+        assertEq(slp0.totalRewardClaimed(), 0);
+        assertEq(_lastClaimBlock(slp0), 0);
+        assertEq(vault.pendingReportableRewards(), 0);
+    }
+
+    function test_C03_RemovedPoolRewardsKeepSkipMarkerAndCashReservation() public {
+        _removePool(POOL0);
+        _removePool(POOL1);
+        _claim(slp0, 3 ether);
+        assertEq(slp0.totalRewardClaimed(), 3 ether);
+        assertEq(_lastClaimBlock(slp0), vm.getBlockNumber());
+
+        _nextBlock();
+        staking.setZeroReward(POOL1, true);
+        vm.expectCall(STAKING, abi.encodeCall(MockStaking.claimReward, (POOL1)), 0);
+        slp0.batchClaimReward(_pools());
+        assertEq(slp0.totalRewardClaimed(), 6 ether);
+        uint256 lastClaim = vm.getBlockNumber();
+        assertEq(_lastClaimBlock(slp0), lastClaim);
+        _nextBlock();
+        staking.setZeroReward(POOL0, true);
+        slp0.batchClaimReward(_pools());
+        assertEq(_lastClaimBlock(slp0), lastClaim);
+        assertEq(slp0.totalRewardClaimed(), 6 ether);
+
+        vm.deal(address(slp0), 7 ether);
+        vm.expectRevert(SlpPharosProxy.InsufficientBalance.selector);
+        slp0.transferBack(2 ether);
+        slp0.transferBack(1 ether);
+        assertEq(address(slp0).balance, 6 ether);
+        assertEq(slp0.totalRewardTransferred(), 0);
+    }
+
+    function test_C03_ExitAndRewardOperationsStillRequireKeeper() public {
+        _removePool(POOL0);
+        address outsider = makeAddr("outsider");
+        bytes memory denied = _denied(outsider, slp0.WHITELIST_ROLE());
+        bytes32[] memory pools = _pools();
+        vm.startPrank(outsider);
+        vm.expectRevert(denied);
+        slp0.unbond(POOL0);
+        vm.expectRevert(denied);
+        slp0.batchUnbond(pools);
+        vm.expectRevert(denied);
+        slp0.claim(POOL0);
+        vm.expectRevert(denied);
+        slp0.batchClaim(pools);
+        vm.expectRevert(denied);
+        slp0.claimReward(POOL0);
+        vm.expectRevert(denied);
+        slp0.batchClaimReward(pools);
+        vm.expectRevert(denied);
+        slp0.compoundRewards(POOL0);
+        vm.stopPrank();
+    }
+
+    function test_C03_NativeExitFailuresRollBackEarlierRemovedPoolOperations() public {
+        _removePool(POOL0);
+        _removePool(POOL1);
+        staking.setUndelegateResult(3 ether, 99);
+        staking.setClaimStakeAmount(3 ether);
+        vm.deal(STAKING, 3 ether);
+        bytes memory failure = abi.encodeWithSelector(MockFailure.selector);
+        bytes32[] memory pools = _pools();
+
+        vm.mockCallRevert(STAKING, abi.encodeCall(MockStaking.undelegate, (POOL1)), failure);
+        vm.expectCall(STAKING, abi.encodeCall(MockStaking.undelegate, (POOL0)), 1);
+        vm.expectRevert(failure);
+        slp0.batchUnbond(pools);
+        assertEq(slp0.totalUnbonded(), 0);
+        assertEq(staking.lastPoolId(), bytes32(0));
+
+        vm.mockCallRevert(STAKING, abi.encodeCall(MockStaking.claimStake, (POOL1)), failure);
+        vm.expectCall(STAKING, abi.encodeCall(MockStaking.claimStake, (POOL0)), 1);
+        vm.expectRevert(failure);
+        slp0.batchClaim(pools);
+        assertEq(address(slp0).balance, 0);
+        assertEq(STAKING.balance, 3 ether);
+        assertEq(staking.lastPoolId(), bytes32(0));
+
+        staking.setClaimRewardAmount(3 ether);
+        vm.mockCallRevert(STAKING, abi.encodeCall(MockStaking.claimReward, (POOL1)), failure);
+        vm.expectCall(STAKING, abi.encodeCall(MockStaking.claimReward, (POOL0)), 1);
+        vm.expectRevert(failure);
+        slp0.batchClaimReward(pools);
+        assertEq(slp0.totalRewardClaimed(), 0);
+        assertEq(_lastClaimBlock(slp0), 0);
+        assertEq(staking.lastPoolId(), bytes32(0));
+    }
+
+    function test_C03_SettlementStillRequiresAnApprovedPool() public {
+        _removePool(POOL1);
+        slp0.settleReward(POOL0);
+        assertEq(staking.lastPoolId(), POOL0);
+        vm.expectRevert(SlpPharosProxy.PoolIdNotRegistered.selector);
+        slp0.settleReward(POOL1);
+        vm.expectRevert(SlpPharosProxy.PoolIdNotRegistered.selector);
+        slp0.batchSettleReward(_pools());
+        assertEq(staking.lastPoolId(), POOL0);
+    }
+
+    function test_C03_DirectCompoundingRevertsButReportedCashCanBeBonded() public {
+        _removePool(POOL1);
+        vm.expectCall(STAKING, abi.encodeWithSelector(MockStaking.compoundRewards.selector), 0);
+        vm.expectRevert(abi.encodeWithSelector(SlpPharosProxy.DirectCompoundingDisabled.selector, POOL0));
+        slp0.compoundRewards(POOL0);
+        vm.expectRevert(abi.encodeWithSelector(SlpPharosProxy.DirectCompoundingDisabled.selector, POOL1));
+        slp0.compoundRewards(POOL1);
+
+        _forwardQualified(slp0, 3 ether);
+        vault.notifyOracle(3 ether);
+        slp0.bond(POOL0, 3 ether);
+        assertEq(oracle.totalAmount(), 3 ether);
+        assertEq(vault.pendingReportableRewards(), 0);
+        assertEq(slp0.totalRewardClaimed(), 3 ether);
+        assertEq(slp0.totalRewardTransferred(), 3 ether);
+        assertEq(slp0.totalBonded(), 3 ether);
+        assertEq(staking.lastDelegatedValue(), 3 ether);
+    }
+
+    function _removePool(bytes32 poolId) private {
+        vm.prank(owner);
+        slp0.unregisterPoolId(poolId);
+    }
+
+    function _denied(address account, bytes32 role) private pure returns (bytes memory) {
+        return abi.encodeWithSignature("AccessControlUnauthorizedAccount(address,bytes32)", account, role);
+    }
+
     function _newSlp(address implementation, address[] memory operators) private returns (SlpPharosProxy slp) {
         slp = SlpPharosProxy(payable(address(new ERC1967Proxy(
             implementation, abi.encodeCall(SlpPharosProxy.initialize, (owner, operators, distributor, address(vault)))
         ))));
+        vm.startPrank(owner);
         slp.registerPoolId(POOL0);
         slp.registerPoolId(POOL1);
+        vm.stopPrank();
     }
 
     function _setSource(uint256 offset, address source) private {
