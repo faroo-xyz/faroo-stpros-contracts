@@ -74,13 +74,13 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     error EnforcedPause();
     error ExpectedPause();
 
-    /// @notice Emitted when a pool id is whitelisted.
-    /// @param sender The address that whitelisted the pool id.
-    /// @param poolId The address of the whitelisted validator.
+    /// @notice Emitted when a validator pool is added to the whitelist.
+    /// @param sender The address that added the validator pool.
+    /// @param poolId The bytes32 identifier of the added validator pool.
     event PoolIdRegistered(address indexed sender, bytes32 indexed poolId);
-    /// @notice Emitted when a validator is removed from the whitelist.
-    /// @param sender The address that removed the validator.
-    /// @param poolId The address of the removed validator.
+    /// @notice Emitted when a validator pool is removed from the whitelist.
+    /// @param sender The address that removed the validator pool.
+    /// @param poolId The bytes32 identifier of the removed validator pool.
     event PoolIdUnRegistered(address indexed sender, bytes32 indexed poolId);
     /// @notice Emitted when collateral is bonded to a validator.
     /// @param sender The address that bonded the collateral.
@@ -101,7 +101,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @notice Emitted when rewards are claimed for a validator.
     /// @param sender The address that claimed the rewards.
     /// @param poolId The pool id of the validator for which rewards were claimed.
-    /// @param amount The amount of rewards claimed.
+    /// @param amount The reward amount returned by the native staking claim.
     event RewardClaimed(address indexed sender, bytes32 indexed poolId, uint256 amount);
     /// @notice Emitted when collateral is transferred back using the Hyperbridge handler.
     /// @param sender The address that initiated the transfer back.
@@ -360,12 +360,11 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         }
     }
 
-    /// @notice Claims rewards for a specified validator pool into this contract.
-    /// @param poolId The pool id of the validator for which rewards will be claimed.
-    /// @dev Pharos does not transfer the reward synchronously: `STAKING.claimReward` only emits `CoinMinted` and the
-    ///      node credits the minted amount to this contract after the transaction has executed. The funds are
-    ///      therefore NOT available within this transaction; forward them later with `transferToRewardsVault`.
-    /// @dev The claimed amount is accumulated in `totalRewardClaimed` for reconciliation.
+    /// @notice Claims native staking rewards for a validator pool for asynchronous settlement.
+    /// @param poolId The bytes32 identifier of the validator pool for which rewards are claimed.
+    /// @dev The native staking claim signals asynchronous node-side PROS credit via `CoinMinted`.
+    ///      SLP operations assume no delivery deadline.
+    /// @dev The native return amount is added to `totalRewardClaimed`. A nonzero return records the claim block.
     /// @dev Reverts (from Pharos) with "No rewards to claim" if the pool has no claimable reward.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     function claimReward(bytes32 poolId) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
@@ -377,14 +376,10 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         emit RewardClaimed(msg.sender, poolId, rewardAmount);
     }
 
-    /// @notice Claims rewards from multiple validator pools into this contract in a single transaction.
-    /// @param poolIds The pool ids of the validators for which rewards will be claimed.
-    /// @dev Same semantics as `claimReward` for each pool: nothing is forwarded to the rewards vault here, use
-    ///      `transferToRewardsVault` once Pharos has credited the minted rewards.
-    /// @dev Pools whose claimable reward (per `STAKING.getDelegatorReward`) is zero are skipped instead of
-    ///      reverting the whole batch, since Pharos' `claimReward` reverts on a zero reward. Skipped pools emit no
-    ///      event. The view never over-reports what `claimReward` will settle, so a non-zero check cannot revert;
-    ///      it may under-report catch-up rewards of freshly activated stake, which are simply claimed next time.
+    /// @notice Claims native staking rewards for multiple validator pools for asynchronous settlement.
+    /// @param poolIds The bytes32 identifiers of the validator pools for which rewards are claimed.
+    /// @dev Each claim settles asynchronously as described in `claimReward`. A nonzero sum records the claim block.
+    /// @dev Pools where `STAKING.getDelegatorReward` returns zero are skipped without emitting `RewardClaimed`.
     /// @dev Emits one RewardClaimed event per claimed pool. Any native failure reverts the entire batch.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     function batchClaimReward(bytes32[] calldata poolIds) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
@@ -411,16 +406,15 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         revert DirectCompoundingDisabled(poolId);
     }
 
-    /// @notice Settles rewards for a specified validator pool.
+    /// @notice Refreshes native staking reward accounting for a registered validator pool.
     /// @param poolId The pool id of the validator for which rewards will be settled.
     function settleReward(bytes32 poolId) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) checkPoolIdExists(poolId) {
         STAKING.settleReward(poolId);
     }
 
-    /// @notice Settles rewards for multiple validator pools in a single transaction.
+    /// @notice Refreshes native staking reward accounting for multiple registered validator pools.
     /// @param poolIds The pool ids of the validators for which rewards will be settled.
-    /// @dev Only refreshes the staking contract's reward accounting, no funds are moved; the call reverts
-    ///      entirely if any pool id is not registered.
+    /// @dev This operation moves no funds. The batch reverts if any pool ID is unregistered.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     function batchSettleReward(bytes32[] calldata poolIds) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
@@ -448,10 +442,13 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         emit TransferredBack(msg.sender, amount);
     }
 
-    /// @notice Transfers a specified amount from the contract balance to the rewards vault.
+    /// @notice Forwards claimed native staking rewards to the rewards vault.
     /// @param amount The amount to transfer to the rewards vault.
-    /// @dev Forward only after reconciling the native credit and after the latest nonzero claim block.
-    /// @dev `totalRewardClaimed() - totalRewardTransferred()` gives the amount still waiting to be forwarded.
+    /// @dev The keeper must reconcile the actual native PROS credit for this SLP before forwarding rewards.
+    ///      Idle principal can satisfy the contract's balance check.
+    /// @dev Forwarding requires a block strictly later than the latest nonzero reward claim block.
+    ///      The amount must be positive and at most `totalRewardClaimed() - totalRewardTransferred()`.
+    ///      The contract balance must cover that entire outstanding amount, including for a partial transfer.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     /// @dev Emits a TransferredToRewardsVault event upon successful transfer.
     function transferToRewardsVault(uint256 amount) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
@@ -524,8 +521,8 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         return getSlpPharosProxyStorage()._totalUnbonded;
     }
 
-    /// @notice Returns the total amount of rewards claimed from Pharos via claimReward / batchClaimReward.
-    /// @return The total claimed reward amount.
+    /// @notice Returns the cumulative reward amount recorded by `claimReward` and `batchClaimReward`.
+    /// @return The sum of native staking claim return amounts, which can include credits awaiting settlement.
     function totalRewardClaimed() external view returns (uint256) {
         return getSlpPharosProxyStorage()._totalRewardClaimed;
     }
