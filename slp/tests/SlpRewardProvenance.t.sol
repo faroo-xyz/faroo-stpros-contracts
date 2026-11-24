@@ -7,10 +7,26 @@ import {MockStaking} from "./SlpPharosProxy.t.sol";
 import {MockOracle} from "./SlpPharosRewardsVault.t.sol";
 import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
 import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
 
 contract ForceNative {
     constructor(address payable recipient) payable {
         selfdestruct(recipient);
+    }
+}
+
+contract DestinationUpdatingReceiver {
+    address private immutable routeContract;
+    bytes private updateRoute;
+
+    constructor(address routeContract_, bytes memory updateRoute_) {
+        routeContract = routeContract_;
+        updateRoute = updateRoute_;
+    }
+
+    receive() external payable {
+        (bool success,) = routeContract.call(updateRoute);
+        require(success);
     }
 }
 
@@ -53,6 +69,10 @@ contract SlpRewardProvenanceTest is Test {
     address private constant STAKING = 0x4100000000000000000000000000000000000000;
     uint256 private constant PROXY_STORAGE = 0xa0268512d1ad72d0bd2136fed798eeda2422eb8b727c15d33589fbbf5c9a8d00;
     uint256 private constant VAULT_STORAGE = 0xc9caa5aa7f245639b6131404c98b95a2e02b9e6b8426ecc4b7343ca4bf5dd200;
+    bytes32 private constant TRANSFERRED_BACK = keccak256("TransferredBack(address,uint256)");
+    bytes32 private constant PRINCIPAL_RETURNED_TO = keccak256("PrincipalReturnedTo(address,uint256)");
+    bytes32 private constant ORACLE_NOTIFIED = keccak256("OracleNotified(address,uint256)");
+    bytes32 private constant REPORT_FORWARDED_TO = keccak256("ReportForwardedTo(address,uint256)");
 
     SlpPharosProxy private slp0;
     SlpPharosProxy private slp1;
@@ -235,7 +255,9 @@ contract SlpRewardProvenanceTest is Test {
 
         slp0.bond(POOL0, 2 ether);
         slp0.batchBond(_pools(), _amounts(3 ether, 4 ether));
+        vm.recordLogs();
         slp0.transferBack(6 ether);
+        _assertReturnEvents(address(slp0), TRANSFERRED_BACK, PRINCIPAL_RETURNED_TO, distributor, 6 ether);
         assertEq(slp0.totalBonded(), 9 ether);
         assertEq(distributor.balance, 6 ether);
         assertEq(address(slp0).balance, 10 ether);
@@ -244,6 +266,49 @@ contract SlpRewardProvenanceTest is Test {
         vm.deal(address(slp0), 9 ether);
         vm.expectRevert(SlpPharosProxy.InsufficientBalance.selector);
         slp0.transferBack(1);
+    }
+
+    function test_PrincipalReturnRecordsRecipientEvenWhenItUpdatesTheDestination() public {
+        DestinationUpdatingReceiver receiver = new DestinationUpdatingReceiver(
+            address(slp0), abi.encodeCall(SlpPharosProxy.setBridgeVault, (distributor))
+        );
+        vm.startPrank(owner);
+        slp0.grantRole(slp0.DEFAULT_ADMIN_ROLE(), address(receiver));
+        slp0.setBridgeVault(address(receiver));
+        vm.stopPrank();
+        vm.deal(address(slp0), 5 ether);
+
+        vm.recordLogs();
+        slp0.transferBack(3 ether);
+        _assertReturnEvents(address(slp0), TRANSFERRED_BACK, PRINCIPAL_RETURNED_TO, address(receiver), 3 ether);
+        assertEq(address(receiver).balance, 3 ether);
+        assertEq(slp0.getBridgeVault(), distributor);
+        assertEq(distributor.balance, 0);
+
+        vm.recordLogs();
+        slp0.transferBack(2 ether);
+        _assertReturnEvents(address(slp0), TRANSFERRED_BACK, PRINCIPAL_RETURNED_TO, distributor, 2 ether);
+        assertEq(distributor.balance, 2 ether);
+        assertEq(address(slp0).balance, 0);
+    }
+
+    function test_PrincipalReturnFailuresLeaveBalanceAndLogsUnchanged() public {
+        vm.deal(address(slp0), 2 ether);
+        vm.recordLogs();
+        vm.expectRevert(_denied(owner, slp0.WHITELIST_ROLE()));
+        vm.prank(owner);
+        slp0.transferBack(1 ether);
+        assertEq(vm.getRecordedLogs().length, 0);
+        assertEq(distributor.balance, 0);
+
+        vm.prank(owner);
+        slp0.setBridgeVault(address(oracle)); // MockOracle has no payable receive.
+        vm.recordLogs();
+        vm.expectRevert(bytes4(keccak256("FailedCall()")));
+        slp0.transferBack(1 ether);
+        assertEq(vm.getRecordedLogs().length, 0);
+        assertEq(address(oracle).balance, 0);
+        assertEq(address(slp0).balance, 2 ether);
     }
 
     function test_WithdrawalsRemainAvailableUnderShortfallAndGrantNoRewardAllowance() public {
@@ -313,9 +378,9 @@ contract SlpRewardProvenanceTest is Test {
         vault.notifyOracle();
 
         _forwardQualified(slp0, 10 ether);
-        vm.expectEmit(true, false, false, true, address(vault));
-        emit SlpPharosRewardsVault.OracleNotified(address(this), 10 ether);
+        vm.recordLogs();
         vault.notifyOracle();
+        _assertReturnEvents(address(vault), ORACLE_NOTIFIED, REPORT_FORWARDED_TO, address(slp0), 10 ether);
         assertEq(oracle.lastToken(), wpros);
         assertEq(oracle.totalAmount(), 10 ether);
         assertEq(oracle.updateCallCount(), 1);
@@ -348,9 +413,9 @@ contract SlpRewardProvenanceTest is Test {
         vault.notifyOracle(1);
 
         _forwardQualified(slp0, 10 ether);
-        vm.expectEmit(true, false, false, true, address(vault));
-        emit SlpPharosRewardsVault.OracleNotified(address(this), 4 ether);
+        vm.recordLogs();
         vault.notifyOracle(4 ether);
+        _assertReturnEvents(address(vault), ORACLE_NOTIFIED, REPORT_FORWARDED_TO, address(slp0), 4 ether);
         assertEq(oracle.lastToken(), wpros);
         assertEq(oracle.lastAmount(), 4 ether);
         assertEq(oracle.totalAmount(), 4 ether);
@@ -358,9 +423,9 @@ contract SlpRewardProvenanceTest is Test {
         assertEq(address(vault).balance, 24 ether);
         assertEq(address(slp0).balance, 4 ether);
 
-        vm.expectEmit(true, false, false, true, address(vault));
-        emit SlpPharosRewardsVault.OracleNotified(address(this), 6 ether);
+        vm.recordLogs();
         vault.notifyOracle();
+        _assertReturnEvents(address(vault), ORACLE_NOTIFIED, REPORT_FORWARDED_TO, address(slp0), 6 ether);
         assertEq(oracle.lastAmount(), 6 ether);
         assertEq(oracle.totalAmount(), 10 ether);
         assertEq(vault.pendingReportableRewards(), 0);
@@ -371,6 +436,35 @@ contract SlpRewardProvenanceTest is Test {
         slp0.transferToRewardsVault(4 ether);
         vm.expectRevert(SlpPharosRewardsVault.InvalidRewardAmount.selector);
         vault.notifyOracle(4 ether);
+        assertEq(oracle.updateCallCount(), 2);
+    }
+
+    function test_RewardReportRecordsRecipientEvenWhenItUpdatesTheDestination() public {
+        DestinationUpdatingReceiver receiver = new DestinationUpdatingReceiver(
+            address(vault), abi.encodeCall(SlpPharosRewardsVault.setSlpPharosProxy, (address(slp0)))
+        );
+        vm.startPrank(owner);
+        vault.grantRole(vault.DEFAULT_ADMIN_ROLE(), address(receiver));
+        vault.setSlpPharosProxy(address(receiver));
+        vm.stopPrank();
+        _forwardQualified(slp0, 10 ether);
+
+        vm.recordLogs();
+        vault.notifyOracle(4 ether);
+        _assertReturnEvents(address(vault), ORACLE_NOTIFIED, REPORT_FORWARDED_TO, address(receiver), 4 ether);
+        assertEq(address(receiver).balance, 4 ether);
+        assertEq(vault.getSlpPharosProxy(), address(slp0));
+        assertEq(address(slp0).balance, 0);
+        assertEq(vault.pendingReportableRewards(), 6 ether);
+        assertEq(address(vault).balance, 6 ether);
+
+        vm.recordLogs();
+        vault.notifyOracle();
+        _assertReturnEvents(address(vault), ORACLE_NOTIFIED, REPORT_FORWARDED_TO, address(slp0), 6 ether);
+        assertEq(address(slp0).balance, 6 ether);
+        assertEq(vault.pendingReportableRewards(), 0);
+        assertEq(address(vault).balance, 0);
+        assertEq(oracle.totalAmount(), 10 ether);
         assertEq(oracle.updateCallCount(), 2);
     }
 
@@ -388,12 +482,14 @@ contract SlpRewardProvenanceTest is Test {
         bytes memory denied = abi.encodeWithSignature(
             "AccessControlUnauthorizedAccount(address,bytes32)", owner, vault.WHITELIST_ROLE()
         );
+        vm.recordLogs();
         vm.expectRevert(denied);
         vm.prank(owner);
         vault.notifyOracle();
         vm.expectRevert(denied);
         vm.prank(owner);
         vault.notifyOracle(1 ether);
+        assertEq(vm.getRecordedLogs().length, 0);
         _assertUnreported(10 ether, 10 ether);
     }
 
@@ -457,6 +553,7 @@ contract SlpRewardProvenanceTest is Test {
 
     function test_OracleFailureRollsBackPendingConsumption() public {
         _forwardQualified(slp0, 10 ether);
+        vm.recordLogs();
         vm.mockCallRevert(
             address(oracle), abi.encodeCall(MockOracle.update, (wpros, 10 ether)), abi.encodeWithSelector(MockFailure.selector)
         );
@@ -469,6 +566,7 @@ contract SlpRewardProvenanceTest is Test {
         );
         vm.expectRevert(MockFailure.selector);
         vault.notifyOracle(4 ether);
+        assertEq(vm.getRecordedLogs().length, 0);
         _assertUnreported(10 ether, 10 ether);
     }
 
@@ -476,6 +574,7 @@ contract SlpRewardProvenanceTest is Test {
         _forwardQualified(slp0, 10 ether);
         vm.prank(owner);
         vault.setSlpPharosProxy(address(oracle)); // MockOracle has no payable receive.
+        vm.recordLogs();
         vm.expectCall(address(oracle), abi.encodeCall(MockOracle.update, (wpros, 10 ether)), 1);
         vm.expectRevert(bytes4(keccak256("FailedCall()")));
         vault.notifyOracle();
@@ -484,6 +583,7 @@ contract SlpRewardProvenanceTest is Test {
         vm.expectCall(address(oracle), abi.encodeCall(MockOracle.update, (wpros, 4 ether)), 1);
         vm.expectRevert(bytes4(keccak256("FailedCall()")));
         vault.notifyOracle(4 ether);
+        assertEq(vm.getRecordedLogs().length, 0);
         _assertUnreported(10 ether, 10 ether);
         assertEq(address(oracle).balance, 0);
     }
@@ -1050,6 +1150,32 @@ contract SlpRewardProvenanceTest is Test {
         assertEq(oracle.totalAmount(), 0);
         assertEq(oracle.updateCallCount(), 0);
         assertEq(address(slp0).balance, 0);
+    }
+
+    function _assertReturnEvents(
+        address emitter, bytes32 historical, bytes32 supplemental, address destination, uint256 amount
+    ) private {
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertGe(logs.length, 2);
+        // Other contracts and route setters may log before the adjacent return pair.
+        for (uint256 i; i + 2 < logs.length; ++i) {
+            if (logs[i].emitter == emitter && logs[i].topics.length != 0) {
+                assertNotEq(logs[i].topics[0], historical);
+                assertNotEq(logs[i].topics[0], supplemental);
+            }
+        }
+        _assertReturnLog(logs[logs.length - 2], emitter, historical, address(this), amount);
+        _assertReturnLog(logs[logs.length - 1], emitter, supplemental, destination, amount);
+    }
+
+    function _assertReturnLog(Vm.Log memory entry, address emitter, bytes32 signature, address indexedAccount, uint256 amount)
+        private pure
+    {
+        assertEq(entry.emitter, emitter);
+        assertEq(entry.topics.length, 2);
+        assertEq(entry.topics[0], signature);
+        assertEq(entry.topics[1], bytes32(uint256(uint160(indexedAccount))));
+        assertEq(entry.data, abi.encode(amount));
     }
 
     function _pools() private pure returns (bytes32[] memory result) {

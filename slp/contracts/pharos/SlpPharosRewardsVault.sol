@@ -69,6 +69,7 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
     /// @param sender The address that triggered the oracle notification.
     /// @param amount The amount reported.
     event OracleNotified(address indexed sender, uint256 amount);
+    event ReportForwardedTo(address indexed destination, uint256 amount);
     /// @notice Emitted when the slpPharosProxy address is set.
     /// @param sender The address that set the slpPharosProxy address.
     /// @param slpPharosProxy The new slpPharosProxy address.
@@ -200,9 +201,11 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
         require(address(this).balance >= pending, InsufficientRewardBalance());
         $._pendingReportableRewards = pending - amount;
         IOracle($._vTokenOracle).update($._WPROS, amount);
-        Address.sendValue(payable($._slpPharosProxy), amount);
+        address payable destination = payable($._slpPharosProxy);
+        Address.sendValue(destination, amount);
 
         emit OracleNotified(msg.sender, amount);
+        emit ReportForwardedTo(destination, amount);
     }
 
     /// @notice Sets the slpPharosProxy address

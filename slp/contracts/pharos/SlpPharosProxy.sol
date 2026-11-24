@@ -107,6 +107,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @param sender The address that initiated the transfer back.
     /// @param amount The amount of collateral transferred back.
     event TransferredBack(address indexed sender, uint256 amount);
+    event PrincipalReturnedTo(address indexed destination, uint256 amount);
     /// @notice Emitted when funds are transferred to the rewards vault.
     /// @param sender The address that initiated the transfer.
     /// @param amount The amount transferred to the rewards vault.
@@ -437,9 +438,11 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     {
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
         require(amount <= _freeBalance($), InsufficientBalance());
-        Address.sendValue(payable($._bridgeVault), amount);
+        address payable destination = payable($._bridgeVault);
+        Address.sendValue(destination, amount);
 
         emit TransferredBack(msg.sender, amount);
+        emit PrincipalReturnedTo(destination, amount);
     }
 
     /// @notice Forwards claimed native staking rewards to the rewards vault.
