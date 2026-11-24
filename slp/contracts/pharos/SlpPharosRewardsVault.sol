@@ -11,11 +11,16 @@
 pragma solidity 0.8.28;
 
 import {Address} from "@openzeppelin/contracts/utils/Address.sol";
+import {StorageSlot} from "@openzeppelin/contracts/utils/StorageSlot.sol";
 import {
     AccessControlEnumerableUpgradeable
 } from "@openzeppelin/contracts-upgradeable/access/extensions/AccessControlEnumerableUpgradeable.sol";
 import {ReentrancyGuardUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardUpgradeable.sol";
 import {IOracle} from "../interfaces/pharos/IOracle.sol";
+
+interface ISlpRewardRoute {
+    function getRewardsVault() external view returns (address);
+}
 
 contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, ReentrancyGuardUpgradeable {
     /// @notice Storage structure for the SlpPharosRewardsVault contract.
@@ -34,6 +39,7 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
 
     // keccak256(abi.encode(uint256(keccak256("bifrost.storage.SlpPharosRewardsVault")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant _STORAGE_LOCATION = 0xc9caa5aa7f245639b6131404c98b95a2e02b9e6b8426ecc4b7343ca4bf5dd200;
+    bytes32 private constant _PROXY_ADMIN_SLOT = bytes32(uint256(keccak256("eip1967.proxy.admin")) - 1);
 
     /// @notice Returns the storage location for SlpPharosRewardsVault.
     /// @return $ The storage location for SlpPharosRewardsVault.
@@ -72,9 +78,20 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
     error UnauthorizedRewardSource();
     error InvalidRewardAmount();
     error InsufficientRewardBalance();
+    error OnlyConstructing();
+    error OnlyProxyAdmin();
+    error WrongMigrationVersion(uint64 actual, uint64 expected);
+    error InvalidRewardRoute();
 
     constructor() {
         _disableInitializers();
+    }
+
+    modifier onlyFromV1ProxyAdmin() {
+        require(msg.sender == StorageSlot.getAddressSlot(_PROXY_ADMIN_SLOT).value, OnlyProxyAdmin());
+        uint64 version = _getInitializedVersion();
+        require(version == 1, WrongMigrationVersion(version, 1));
+        _;
     }
 
     modifier whenNotPaused() {
@@ -122,13 +139,14 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
     /// @param _initialOwner The initial owner of the contract with DEFAULT_ADMIN_ROLE.
     /// @param _WPROS The address of the _WPROS contract.
     /// @param _vTokenOracle The address of the _vTokenOracle contract.
-    /// @dev This function can only be called once during the contract's lifetime.
+    /// @dev Call via initialization data during proxy construction.
     function initialize(
         address _initialOwner,
         address[] memory _whitelists,
         address _WPROS,
         address _vTokenOracle
     ) public initializer {
+        require(address(this).code.length == 0, OnlyConstructing());
         require(_initialOwner != address(0), InvalidAddress());
         require(_WPROS != address(0), InvalidAddress());
         require(_vTokenOracle != address(0), InvalidAddress());
@@ -147,6 +165,20 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
         SlpPharosRewardsVaultStorage storage $ = getSlpPharosRewardsVaultStorage();
         $._WPROS = _WPROS;
         $._vTokenOracle = _vTokenOracle;
+    }
+
+    function migrateV2(address slp0, address slp1, address guardian) external onlyFromV1ProxyAdmin reinitializer(2) {
+        require(guardian != address(0) && slp0 != address(0) && slp1 != address(0) && slp0 != slp1, InvalidAddress());
+        SlpPharosRewardsVaultStorage storage $ = getSlpPharosRewardsVaultStorage();
+        require(
+            $._slpPharosProxy == slp0 && ISlpRewardRoute(slp0).getRewardsVault() == address(this)
+                && ISlpRewardRoute(slp1).getRewardsVault() == address(this)
+                && IOracle($._vTokenOracle).slp() == address(this),
+            InvalidRewardRoute()
+        );
+        $._slp0RewardSource = slp0;
+        $._slp1RewardSource = slp1;
+        _grantRole(GUARDIAN_ROLE, guardian);
     }
 
     /// @notice Notifies the oracle with all pending qualified rewards.

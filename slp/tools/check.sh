@@ -15,7 +15,7 @@ if [ "$action" != test ]; then
 fi
 if [ "$action" != build ]; then
   bash "$deployed/slp/tools/check.sh" test
-  forge test --root slp --offline -vv --match-path tests/SlpRewardProvenance.t.sol \
+  forge test --root slp --offline -vv --match-contract '^(SlpRewardProvenanceTest|SlpMigrationTest)$' \
     -R 'forge-std/=test-lib/forge-std/src/' \
     -R '@openzeppelin/contracts/proxy/=test-lib/openzeppelin-contracts/proxy/' \
     -R '@openzeppelin/contracts/=lib/openzeppelin-contracts/' \

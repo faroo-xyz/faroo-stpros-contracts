@@ -18,6 +18,7 @@ import {
 } from "@openzeppelin/contracts-upgradeable/access/extensions/AccessControlEnumerableUpgradeable.sol";
 import {ReentrancyGuardUpgradeable} from "@openzeppelin/contracts-upgradeable/utils/ReentrancyGuardUpgradeable.sol";
 import {EnumerableSet} from "@openzeppelin/contracts/utils/structs/EnumerableSet.sol";
+import {StorageSlot} from "@openzeppelin/contracts/utils/StorageSlot.sol";
 
 /// @title SlpPharosProxy
 /// @notice A contract that manages Pharos's bonding, unbonding, claiming, and transferring back assets
@@ -51,6 +52,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
 
     // keccak256(abi.encode(uint256(keccak256("bifrost.storage.SlpPharosProxy")) - 1)) & ~bytes32(uint256(0xff))
     bytes32 private constant _STORAGE_LOCATION = 0xa0268512d1ad72d0bd2136fed798eeda2422eb8b727c15d33589fbbf5c9a8d00;
+    bytes32 private constant _PROXY_ADMIN_SLOT = bytes32(uint256(keccak256("eip1967.proxy.admin")) - 1);
 
     /// @notice Returns the storage location for SlpPharosProxy.
     /// @return $ The storage location for SlpPharosProxy.
@@ -133,6 +135,17 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     error InvalidRewardAmount();
     error RewardClaimBlockNotPassed();
     error DirectCompoundingDisabled(bytes32 poolId);
+    error OnlyConstructing();
+    error OnlyProxyAdmin();
+    error WrongMigrationVersion(uint64 actual, uint64 expected);
+    error InvalidRewardRoute();
+
+    modifier onlyFromV1ProxyAdmin() {
+        require(msg.sender == StorageSlot.getAddressSlot(_PROXY_ADMIN_SLOT).value, OnlyProxyAdmin());
+        uint64 version = _getInitializedVersion();
+        require(version == 1, WrongMigrationVersion(version, 1));
+        _;
+    }
 
     constructor() {
         _disableInitializers();
@@ -175,13 +188,14 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @param _whitelists An array of addresses to be granted the WHITELIST_ROLE.
     /// @param _bridgeVault The address of the bridge vault contract.
     /// @param _rewardsVault The address of the rewards vault contract.
-    /// @dev This function can only be called once during the contract's lifetime.
+    /// @dev Call via initialization data during proxy construction.
     function initialize(
         address _initialOwner,
         address[] memory _whitelists,
         address _bridgeVault,
         address _rewardsVault
     ) public initializer {
+        require(address(this).code.length == 0, OnlyConstructing());
         require(_initialOwner != address(0), InvalidAddress());
         require(_bridgeVault != address(0), InvalidAddress());
         require(_rewardsVault != address(0), InvalidAddress());
@@ -200,6 +214,16 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
         $._bridgeVault = _bridgeVault;
         $._rewardsVault = _rewardsVault;
+    }
+
+    function migrateV2(address expectedDistributor, address expectedVault, address guardian)
+        external onlyFromV1ProxyAdmin reinitializer(2)
+    {
+        SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
+        require(guardian != address(0), InvalidAddress());
+        require($._bridgeVault == expectedDistributor && $._rewardsVault == expectedVault, InvalidRewardRoute());
+        require($._totalRewardClaimed == $._totalRewardTransferred, InvalidRewardAccounting());
+        _grantRole(GUARDIAN_ROLE, guardian);
     }
 
     /// @notice Registers a pool id to the whitelist.

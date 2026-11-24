@@ -48,6 +48,7 @@ def build_candidate(solc):
         target = targets[name]
         path = target['source']
         source_names = set(target['sourceNames'])
+        source_names.add('@openzeppelin/contracts/utils/StorageSlot.sol')
         if name == 'SlpPharosProxy':
             source_names.update(targets['SlpPharosRewardsVault']['sourceNames'])
         std = deployed.source_input(target, deps, source_names)

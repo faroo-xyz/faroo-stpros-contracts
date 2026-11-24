@@ -2,7 +2,7 @@
   "schema": "faroo-slp-v2-candidate-v1",
   "historicalReferenceSha256": "b701b84fe13e380156beb56622e2829c90a93f27dd7eadfed5e30dbcc19e8978",
   "sources": {
-    "SlpPharosProxy": "e4dd9d601f23ce7a6cab3cc7087148b9b74e03b2180bbd40a31a5b3cdcf5f5ce",
-    "SlpPharosRewardsVault": "447dac586b8c6e063ef7852c0a4a62cd57cde0ae49f716abc9e48db2f1e25ae0"
+    "SlpPharosProxy": "2aad0d4f95ee6555dce77cb26d20ad6a820898991a7ed00da994ae29a010dcba",
+    "SlpPharosRewardsVault": "f55e227805e5e560a9a7bff598a6d81b80fcfcbf62fe3a06cb6510ecf2a0a55d"
   }
 }

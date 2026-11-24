@@ -54,7 +54,7 @@ tools/verify/run.sh "$dest/slp-deployed-baseline" python3 -B -m unittest discove
 
 The Python tests locate only installed SVM candidates whose bytes match the approved compiler hash.
 `foundry.toml` remains frozen; test-only remappings are provided by `tools/check.sh`.
-The 76 original Solidity tests run against the deployed baseline. C01–C03 tests in
+The 76 original Solidity tests run against the deployed baseline. C01–C04 tests in
 `tests/SlpRewardProvenance.t.sol` run against the active sources and reuse the existing
 MockStaking, MockOracle and ERC1967Proxy fixtures. Foundry artifacts are separate
 from the canonical build evidence.
@@ -71,8 +71,26 @@ The fixed historical snapshot and current incremental runtime/upgrade guards rem
 separate. Current mainnet fork tests are opt-in in `fork-tests/`; see `docs/SLP-STAKING.md` and the
 Batch 3 evidence archive for the authenticated pin and execution qualifications. The original 76 mocks remain separate.
 
-Historical deployment verification covers the existing on-chain contracts. C01–C03
-are candidate review checkpoints. Protected initialization is planned for C05.
+Historical deployment verification covers the existing on-chain contracts. The
+candidate migration checks run in `tests/SlpMigration.t.sol` and the opt-in
+Timelock batch rehearsal in `fork-tests/SlpMigrationMainnet.t.sol`.
+
+## Candidate initialization and migration
+
+For fresh deployments, pass each existing `initialize` call as proxy
+constructor data with an empty Keeper list. Construct the RewardsVault first,
+then the two SLP proxies. Configure the vault's SLP0 return destination and the
+Oracle's reporter, then complete V2 configuration through the designated
+ProxyAdmin. Grant Keeper roles only after verifying configuration on all
+three proxies.
+
+For existing V1 deployments, quiesce Keeper operations and reconcile historical
+claims, forwarding and vault balances. Schedule one Timelock batch of
+`ProxyAdmin.upgradeAndCall` calls with the two SLP proxies first and the
+RewardsVault last. Each call must include its `migrateV2` data. Verify deployed
+identities, governance actors, configuration and runtime hashes before scheduling
+and again before execution. Any exceptional correction of an SLP proxy's
+RewardsVault address requires a separately approved governance upgrade.
 
 ## Candidate pool permissions
 
