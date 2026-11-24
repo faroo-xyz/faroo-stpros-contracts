@@ -11,6 +11,7 @@
 pragma solidity 0.8.28;
 
 import {IStaking} from "../interfaces/pharos/IStaking.sol";
+import {SlpPharosRewardsVault} from "./SlpPharosRewardsVault.sol";
 import {Address} from "@openzeppelin/contracts/utils/Address.sol";
 import {
     AccessControlEnumerableUpgradeable
@@ -41,6 +42,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         uint256 _totalRewardClaimed;
         /// @notice Total amount transferred to the rewards vault via transferToRewardsVault.
         uint256 _totalRewardTransferred;
+        uint256 _lastRewardClaimBlock;
     }
 
     /// @notice Pharos Staking contract address.
@@ -119,6 +121,9 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     error PoolIdNotRegistered();
     /// @notice Custom error for mismatched array lengths in batch operations.
     error MismatchLength();
+    error InvalidRewardAccounting();
+    error InvalidRewardAmount();
+    error RewardClaimBlockNotPassed();
 
     constructor() {
         _disableInitializers();
@@ -197,10 +202,9 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         onlyRole(WHITELIST_ROLE)
         checkPoolIdExists(poolId)
     {
-        require(amount <= address(this).balance, AmountExceeds());
-        STAKING.delegate{value: amount}(poolId);
-
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
+        require(amount <= _freeBalance($), AmountExceeds());
+        STAKING.delegate{value: amount}(poolId);
         $._totalBonded += amount;
 
         emit Bonded(msg.sender, poolId, amount);
@@ -226,7 +230,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
             require($._poolIds.contains(poolIds[i]), PoolIdNotRegistered());
             totalAmount += amounts[i];
         }
-        require(totalAmount <= address(this).balance, AmountExceeds());
+        require(totalAmount <= _freeBalance($), AmountExceeds());
 
         for (uint256 i = 0; i < poolIds.length; ++i) {
             STAKING.delegate{value: amounts[i]}(poolIds[i]);
@@ -313,7 +317,9 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     function claimReward(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) checkPoolIdExists(poolId) {
         uint256 rewardAmount = STAKING.claimReward(poolId);
-        getSlpPharosProxyStorage()._totalRewardClaimed += rewardAmount;
+        SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
+        $._totalRewardClaimed += rewardAmount;
+        if (rewardAmount != 0) $._lastRewardClaimBlock = block.number;
 
         emit RewardClaimed(msg.sender, poolId, rewardAmount);
     }
@@ -345,6 +351,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         }
 
         $._totalRewardClaimed += totalRewardAmount;
+        if (totalRewardAmount != 0) $._lastRewardClaimBlock = block.number;
     }
 
     /// @notice Compounds rewards for a specified validator pool.
@@ -382,8 +389,8 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         nonReentrant
         onlyRole(WHITELIST_ROLE)
     {
-        require(amount <= address(this).balance, InsufficientBalance());
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
+        require(amount <= _freeBalance($), InsufficientBalance());
         Address.sendValue(payable($._bridgeVault), amount);
 
         emit TransferredBack(msg.sender, amount);
@@ -391,20 +398,31 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
 
     /// @notice Transfers a specified amount from the contract balance to the rewards vault.
     /// @param amount The amount to transfer to the rewards vault.
-    /// @dev Intended for forwarding rewards previously claimed via `claimReward` / `batchClaimReward`, once Pharos
-    ///      has credited the minted amount to this contract (the next block at the latest). The vault reports every
-    ///      deposit to the vToken oracle as new rewards, so only reward funds should be sent here; principal goes
-    ///      back through `transferBack`.
+    /// @dev Forward only after reconciling the native credit and after the latest nonzero claim block.
     /// @dev `totalRewardClaimed() - totalRewardTransferred()` gives the amount still waiting to be forwarded.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     /// @dev Emits a TransferredToRewardsVault event upon successful transfer.
     function transferToRewardsVault(uint256 amount) external nonReentrant onlyRole(WHITELIST_ROLE) {
-        require(amount <= address(this).balance, InsufficientBalance());
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
+        uint256 outstanding = _outstandingRewards($);
+        require(amount != 0 && amount <= outstanding, InvalidRewardAmount());
+        require(address(this).balance >= outstanding, InsufficientBalance());
+        require(block.number > $._lastRewardClaimBlock, RewardClaimBlockNotPassed());
         $._totalRewardTransferred += amount;
-        Address.sendValue(payable($._rewardsVault), amount);
+        SlpPharosRewardsVault(payable($._rewardsVault)).depositRewards{value: amount}();
 
         emit TransferredToRewardsVault(msg.sender, amount);
+    }
+
+    function _outstandingRewards(SlpPharosProxyStorage storage $) private view returns (uint256) {
+        require($._totalRewardClaimed >= $._totalRewardTransferred, InvalidRewardAccounting());
+        return $._totalRewardClaimed - $._totalRewardTransferred;
+    }
+
+    function _freeBalance(SlpPharosProxyStorage storage $) private view returns (uint256) {
+        uint256 outstanding = _outstandingRewards($);
+        uint256 balance = address(this).balance;
+        return balance > outstanding ? balance - outstanding : 0;
     }
 
     /// @notice Updates the bridge vault address used by transferBack.

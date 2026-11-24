@@ -4,8 +4,9 @@
 
 `slp/` is the authoritative current maintenance module for the deployed SlpPharosProxy and SlpPharosRewardsVault types.
 The historical source repository and original deployment records remain provenance, not runtime dependencies.
-`slp/contracts/pharos/`, `slp/DEPENDENCIES.json`, `slp/deployments/PROVENANCE.json` and `slp/build-reference.json`
-bind exact sources, dependencies, original compiler source-unit names, complete ABI, metadata and runtime bytes.
+`slp/contracts/pharos/` holds the active sources. The deployed sources are pinned at Git baseline
+`54b3f701fcad9a240f88919d6f1b9485a94fd65d`. The unchanged reference, dependency manifest and deployment
+records bind the historical sources, compiler source-unit names, ABI, metadata and runtime bytes.
 The separate SLP build is Solidity 0.8.28 / OZ 5.3.0 / paris; the core remains unchanged.
 
 ## Deployment status

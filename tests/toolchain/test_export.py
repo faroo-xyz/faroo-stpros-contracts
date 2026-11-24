@@ -67,5 +67,38 @@ class ExportTests(unittest.TestCase):
                 for dest in (base,base/'nested'):
                     with self.assertRaises(ValueError):exporter.isolated_destination(dest)
 
+    def test_c01_export_keeps_baseline_slp_sources_separate(self):
+        with tempfile.TemporaryDirectory(dir='/private/tmp') as temp:
+            base = Path(temp)
+            source = base / 'source'
+            (source / 'slp').mkdir(parents=True)
+            (source / 'slp/candidate-build.json').write_text('{}')
+            (source / 'slp/Proxy.sol').write_bytes(b'current')
+            blobs = {'1' * 40: b'reference', '2' * 40: b'deployed'}
+
+            def git(args, text=False):
+                command = args[3]
+                if command == 'ls-files':
+                    return b'slp/candidate-build.json\0slp/Proxy.sol\0'
+                if command == 'ls-tree':
+                    self.assertIn(exporter.SLP_DEPLOYED_BASELINE, args)
+                    return (f'100644 blob {"1" * 40}\tslp/build-reference.json\0'
+                            f'100644 blob {"2" * 40}\tslp/Proxy.sol\0').encode()
+                if command == 'cat-file':
+                    return blobs[args[-1]]
+                self.assertEqual(command, 'rev-parse')
+                return 'a' * 40 + '\n'
+
+            dest = base / 'export'
+            with patch.object(exporter, 'ROOT', source), patch.object(
+                    exporter.subprocess, 'check_output', side_effect=git), redirect_stdout(io.StringIO()):
+                exporter.export(dest)
+            historical = dest / exporter.SLP_DEPLOYED_EXPORT
+            self.assertEqual((dest / 'slp/Proxy.sol').read_bytes(), b'current')
+            self.assertEqual((historical / 'slp/Proxy.sol').read_bytes(), b'deployed')
+            manifest = json.loads((historical / 'EXPORT-MANIFEST.txt').read_text())
+            self.assertEqual(manifest['sourceHead'], exporter.SLP_DEPLOYED_BASELINE)
+            self.assertEqual(set(manifest['files']), {'slp/build-reference.json', 'slp/Proxy.sol'})
+
 
 if __name__=='__main__':unittest.main()

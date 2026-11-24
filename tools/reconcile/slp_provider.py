@@ -31,8 +31,15 @@ class LocalProvider:
         for path, entry in self.provenance['records'].items():
             if digest(self.read(path)) != entry['sha256']:
                 raise EvidenceError('SLP deployment record drift: ' + path)
-        for entry in self.deps['sources'].values():
-            if digest(self.read(entry['path'])) != entry['sha256']:
+        # The two implementation paths now hold the active remediation. Their
+        # deployed bytes are embedded in the pinned original compiler inputs.
+        self.implementation_sources = {}
+        for target in self.reference['contracts'].values():
+            virtual = target['source']
+            std = json.loads(self.read(target['inputRecord']))
+            self.implementation_sources[virtual] = std['sources'][virtual]['content'].encode()
+        for virtual, entry in self.deps['sources'].items():
+            if digest(self.source_bytes(virtual)) != entry['sha256']:
                 raise EvidenceError('SLP source drift: ' + entry['path'])
         self.instances = {}
         from .attestation import SNAPSHOT, runtime_binding
@@ -57,7 +64,7 @@ class LocalProvider:
             meta = json.loads(record['metadata'])
             std = json.loads(self.read(target['inputRecord']))
             for virtual, source in meta['sources'].items():
-                if (self.read(self.deps['sources'][virtual]['path']).decode() != source['content']
+                if (self.source_bytes(virtual).decode() != source['content']
                         or std['sources'][virtual]['content'] != source['content']):
                     raise EvidenceError('SLP compiler/source closure mismatch')
             selectors = {abi.item_signature(i): selector(abi.item_signature(i))[2:] for i in record['abi'] if i['type'] == 'function'}
@@ -77,6 +84,11 @@ class LocalProvider:
         except OSError as exc:
             raise EvidenceError('missing SLP evidence: ' + relative) from exc
 
+    def source_bytes(self, virtual):
+        if virtual in self.implementation_sources:
+            return self.implementation_sources[virtual]
+        return self.read(self.deps['sources'][virtual]['path'])
+
     def origin_bytes(self, revision, path):
         entry = self.provenance['records'].get(path)
         if entry and revision == entry['originCommit'] and path == entry['originPath']:
@@ -84,5 +96,5 @@ class LocalProvider:
         entry = self.deps['sources'].get(path)
         if entry and path == entry['origin']['path'] and revision in (
                 entry['origin']['commit'], entry['origin'].get('sourceChangeCommit')):
-            return self.read(entry['path'])
+            return self.source_bytes(path)
         raise EvidenceError('unsupported SLP historical source version')

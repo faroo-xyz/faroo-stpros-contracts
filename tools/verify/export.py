@@ -15,6 +15,8 @@ ALLOW = ('contracts', 'tests', 'tools', 'lib', 'snapshots', 'deployments', 'docs
          'foundry.toml', 'README.md', 'Makefile')
 # Owner-local Agent configuration is never exported, whether tracked, untracked or absent.
 LOCAL_AGENT = ('agents.md', 'agent.md', '.claude')
+SLP_DEPLOYED_BASELINE = '54b3f701fcad9a240f88919d6f1b9485a94fd65d'
+SLP_DEPLOYED_EXPORT = 'slp-deployed-baseline'
 
 
 def allowed_name(path):
@@ -58,6 +60,30 @@ def isolated_destination(dest):
                 raise ValueError('Unsafe export ancestor; refusing environment discovery')
 
 
+def deployed_slp_entries():
+    raw = subprocess.check_output(['git', '-C', str(ROOT), 'ls-tree', '-r', '-z', '--full-tree',
+                                   SLP_DEPLOYED_BASELINE, '--', 'slp', 'tools/lib'])
+    entries = {}
+    for item in filter(None, raw.split(b'\0')):
+        metadata, name = item.decode().split('\t', 1)
+        if not allowed_name(name):
+            continue
+        safe_relative(name)
+        mode, kind, oid = metadata.split()
+        if (not name.startswith(('slp/', 'tools/lib/')) or kind != 'blob'
+                or mode not in ('100644', '100755')):
+            raise ValueError('Nonregular or out-of-scope deployed SLP export input')
+        entries[name] = (mode, oid)
+    if 'slp/build-reference.json' not in entries:
+        raise ValueError('Deployed SLP baseline is missing')
+    return entries
+
+
+def publish_manifest(dest, head, identities):
+    manifest = {'schema': 'faroo-native-export-v1', 'sourceHead': head, 'files': identities}
+    (dest/'EXPORT-MANIFEST.txt').write_text(json.dumps(manifest, indent=2, sort_keys=True)+'\n')
+
+
 def export(dest):
     isolated_destination(dest)
     exclusions = [':(exclude,icase,glob)**/'+p for p in
@@ -77,6 +103,7 @@ def export(dest):
         if not stat.S_ISREG(source.stat().st_mode):
             raise ValueError('Nonregular export input')
         files.append((name, source))
+    historical = deployed_slp_entries() if any(name == 'slp/candidate-build.json' for name, _ in files) else {}
     # Validate the complete path set before reading any source content.
     dest.mkdir(parents=True)
     identities = {}
@@ -86,9 +113,19 @@ def export(dest):
         shutil.copyfile(source, target)
         target.chmod(source.stat().st_mode & 0o777)
         identities[name] = hashlib.sha256(target.read_bytes()).hexdigest()
-    manifest = {'schema': 'faroo-native-export-v1', 'sourceHead': subprocess.check_output(
-        ['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip(), 'files': identities}
-    (dest/'EXPORT-MANIFEST.txt').write_text(json.dumps(manifest, indent=2, sort_keys=True)+'\n')
+    if historical:
+        baseline = dest/SLP_DEPLOYED_EXPORT
+        baseline_identities = {}
+        for name, (mode, oid) in historical.items():
+            target = baseline/name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            content = subprocess.check_output(['git', '-C', str(ROOT), 'cat-file', 'blob', oid])
+            target.write_bytes(content)
+            target.chmod(int(mode, 8) & 0o777)
+            baseline_identities[name] = hashlib.sha256(content).hexdigest()
+        publish_manifest(baseline, SLP_DEPLOYED_BASELINE, baseline_identities)
+    head = subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
+    publish_manifest(dest, head, identities)
     print(f'export: {len(files)} native source files')
     print(dest)
 
@@ -101,7 +138,7 @@ def main():
         datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ'))
     try:
         export(dest)
-    except (ValueError, OSError) as error:
+    except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, str(error)+'\n')
 
 

@@ -84,7 +84,7 @@ def compiler_identity(solc, reference):
     return str(path)
 
 
-def configuration(reference):
+def configuration(reference, *, source_hashes=None):
     require(reference.get('schema') == 'faroo-slp-build-v1', 'unknown build reference')
     require(set(reference['contracts']) == set(NAMES), 'unexpected target set')
     for path, field in [('DEPENDENCIES.json', 'dependenciesSha256'),
@@ -93,6 +93,9 @@ def configuration(reference):
         require(sha(read(path)) == reference[field], 'configuration drift: ' + path)
     deps = read_json('DEPENDENCIES.json')
     require(deps.get('schema') == 'faroo-slp-dependencies-v1', 'unknown dependency manifest')
+    source_hashes = source_hashes or {}
+    require(source_hashes.keys() <= {target['source'] for target in reference['contracts'].values()},
+            'candidate hashes may override only implementation sources')
     expected = set()
     for virtual, entry in deps['sources'].items():
         path = entry['path']
@@ -100,7 +103,7 @@ def configuration(reference):
                 and path.startswith(('contracts/', 'lib/')), 'invalid source mapping')
         require(path not in expected, 'duplicate source path')
         expected.add(path)
-        require(sha(read(path)) == entry['sha256'], 'source drift: ' + path)
+        require(sha(read(path)) == source_hashes.get(virtual, entry['sha256']), 'source drift: ' + path)
     actual = {p.relative_to(MODULE).as_posix() for folder in ('contracts', 'lib')
               for p in safe_path(folder).rglob('*.sol')}
     require(actual == expected, 'SLP production source inventory drift')
@@ -117,14 +120,17 @@ def configuration(reference):
     return deps, provenance
 
 
+def source_input(target, deps, source_names):
+    sources = {virtual: {'content': read(deps['sources'][virtual]['path']).decode('utf-8')}
+               for virtual in sorted(source_names)}
+    return {'language': 'Solidity', 'settings': target['settings'], 'sources': sources}
+
+
 def standard_input(target, deps):
     original = read_json(target['inputRecord'])
     require(sorted(original['sources']) == target['sourceNames'], 'historical source set mismatch')
     require(original['settings'] == target['settings'], 'historical settings mismatch')
-    std = {'language': 'Solidity', 'settings': target['settings'], 'sources': {}}
-    for virtual in target['sourceNames']:
-        content = read(deps['sources'][virtual]['path']).decode('utf-8')
-        std['sources'][virtual] = {'content': content}
+    std = source_input(target, deps, target['sourceNames'])
     require(std == original, 'module disk input differs from historical standard JSON')
     require(sha(canonical(std)) == target['inputCanonicalSha256'], 'compiler input drift')
     return std

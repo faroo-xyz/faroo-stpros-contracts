@@ -1,0 +1,8 @@
+{
+  "schema": "faroo-slp-v2-candidate-v1",
+  "historicalReferenceSha256": "b701b84fe13e380156beb56622e2829c90a93f27dd7eadfed5e30dbcc19e8978",
+  "sources": {
+    "SlpPharosProxy": "eda622af6c6b300b55df66ea1edf067fb39444a2b3685eab3c7997db146b3399",
+    "SlpPharosRewardsVault": "bb8587302b15b0c6068a55cab5814de1e809de6884e798c2b2eaf5493c784862"
+  }
+}

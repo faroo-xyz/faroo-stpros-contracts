@@ -55,14 +55,17 @@ never inputs. No Node or package-manager installation is required.
 
 ## Independent SLP module
 
-The exact deployed SLP sources live under `slp/contracts/`. Its OZ 5.3.0
-production closure is separate from root OZ 5.6.1 and its test-only dependencies.
+The active SLP sources live under `slp/contracts/`. The exporter materializes deployed
+SLP sources from Git baseline `54b3f701fcad9a240f88919d6f1b9485a94fd65d` inside the
+isolated export. The OZ 5.3.0 production closure is separate from root OZ 5.6.1.
 The two stale root copies were removed by a verified Batch 1 deletion manifest.
 The frozen core inventory and all 13 artifact references remain unchanged.
 
 - `make slp-build`: reproduce both full SLP runtimes, metadata, ABI, selectors,
-  storage namespaces and three distinct proxy/implementation bindings.
-- `make slp-test`: validate the test closure and run the original 76 mock tests.
+  storage namespaces and three distinct proxy/implementation bindings, then
+  compile and check the active remediation candidate.
+- `make slp-test`: validate the test closure and run the 76 historical mock tests
+  against the baseline and the C01 tests against the active sources.
 - `make slp-verify`: build, test, native build/tamper regressions, reconciliation
   regressions, export/toolchain tests and the 13-artifact core comparison.
 

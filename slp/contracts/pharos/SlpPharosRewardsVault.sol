@@ -26,6 +26,9 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
         address _vTokenOracle;
         /// @notice Address of the _slpPharosProxy contract.
         address _slpPharosProxy;
+        address _slp0RewardSource;
+        address _slp1RewardSource;
+        uint256 _pendingReportableRewards;
     }
 
     // keccak256(abi.encode(uint256(keccak256("bifrost.storage.SlpPharosRewardsVault")) - 1)) & ~bytes32(uint256(0xff))
@@ -47,9 +50,9 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
     /// @param sender The address that deposited ETH.
     /// @param amount The amount of ETH deposited.
     event EthDeposited(address indexed sender, uint256 amount);
-    /// @notice Emitted when the oracle is notified with the current balance.
+    /// @notice Emitted when the oracle is notified with qualified rewards.
     /// @param sender The address that triggered the oracle notification.
-    /// @param amount The current amount of the contract.
+    /// @param amount The amount reported.
     event OracleNotified(address indexed sender, uint256 amount);
     /// @notice Emitted when the slpPharosProxy address is set.
     /// @param sender The address that set the slpPharosProxy address.
@@ -58,6 +61,9 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
 
     /// @notice Custom error for invalid address.
     error InvalidAddress();
+    error UnauthorizedRewardSource();
+    error InvalidRewardAmount();
+    error InsufficientRewardBalance();
 
     constructor() {
         _disableInitializers();
@@ -66,6 +72,21 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
     /// @notice Fallback function to receive ETH deposits.
     receive() external payable {
         emit EthDeposited(msg.sender, msg.value);
+    }
+
+    function depositRewards() external payable nonReentrant {
+        SlpPharosRewardsVaultStorage storage $ = getSlpPharosRewardsVaultStorage();
+        require(
+            msg.sender != address(0) && (msg.sender == $._slp0RewardSource || msg.sender == $._slp1RewardSource),
+            UnauthorizedRewardSource()
+        );
+        require(msg.value != 0, InvalidRewardAmount());
+        $._pendingReportableRewards += msg.value;
+        emit EthDeposited(msg.sender, msg.value);
+    }
+
+    function pendingReportableRewards() external view returns (uint256) {
+        return getSlpPharosRewardsVaultStorage()._pendingReportableRewards;
     }
 
     /// @notice Initializes the SlpPharosRewardsVault contract.
@@ -99,14 +120,17 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
         $._vTokenOracle = _vTokenOracle;
     }
 
-    /// @notice Notifies the oracle with the current balance of the contract.
+    /// @notice Notifies the oracle with all pending qualified rewards.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     /// @dev Reverts with InvalidAddress if slpPharosProxy has not been set yet, so the balance can never be
     ///      forwarded to the zero address (initialize leaves it unset; it is wired via setSlpPharosProxy).
     function notifyOracle() external nonReentrant onlyRole(WHITELIST_ROLE) {
         SlpPharosRewardsVaultStorage storage $ = getSlpPharosRewardsVaultStorage();
         require($._slpPharosProxy != address(0), InvalidAddress());
-        uint256 amount = address(this).balance;
+        uint256 amount = $._pendingReportableRewards;
+        require(amount != 0, InvalidRewardAmount());
+        require(address(this).balance >= amount, InsufficientRewardBalance());
+        $._pendingReportableRewards = 0;
         IOracle($._vTokenOracle).update($._WPROS, amount);
         Address.sendValue(payable($._slpPharosProxy), amount);
 

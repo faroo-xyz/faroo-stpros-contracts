@@ -1,0 +1,434 @@
+// SPDX-License-Identifier: GPL-3.0
+pragma solidity 0.8.28;
+
+import {SlpPharosProxy} from "../contracts/pharos/SlpPharosProxy.sol";
+import {SlpPharosRewardsVault} from "../contracts/pharos/SlpPharosRewardsVault.sol";
+import {MockStaking} from "./SlpPharosProxy.t.sol";
+import {MockOracle} from "./SlpPharosRewardsVault.t.sol";
+import {ERC1967Proxy} from "@openzeppelin/contracts/proxy/ERC1967/ERC1967Proxy.sol";
+import {Test} from "forge-std/Test.sol";
+
+contract ForceNative {
+    constructor(address payable recipient) payable {
+        selfdestruct(recipient);
+    }
+}
+
+contract SlpRewardProvenanceTest is Test {
+    error MockFailure();
+
+    bytes32 private constant POOL0 = keccak256("pool0");
+    bytes32 private constant POOL1 = keccak256("pool1");
+    address private constant STAKING = 0x4100000000000000000000000000000000000000;
+    uint256 private constant PROXY_STORAGE = 0xa0268512d1ad72d0bd2136fed798eeda2422eb8b727c15d33589fbbf5c9a8d00;
+    uint256 private constant VAULT_STORAGE = 0xc9caa5aa7f245639b6131404c98b95a2e02b9e6b8426ecc4b7343ca4bf5dd200;
+
+    SlpPharosProxy private slp0;
+    SlpPharosProxy private slp1;
+    SlpPharosRewardsVault private vault;
+    MockStaking private staking;
+    MockOracle private oracle;
+    address private owner;
+    address private distributor;
+    address private wpros;
+
+    function setUp() public {
+        owner = makeAddr("owner");
+        distributor = makeAddr("distributor");
+        wpros = makeAddr("WPROS");
+        oracle = new MockOracle();
+        vm.etch(STAKING, address(new MockStaking()).code);
+        staking = MockStaking(payable(STAKING));
+
+        address[] memory operators = new address[](1);
+        operators[0] = address(this);
+        vault = SlpPharosRewardsVault(payable(address(new ERC1967Proxy(
+            address(new SlpPharosRewardsVault()),
+            abi.encodeCall(SlpPharosRewardsVault.initialize, (owner, operators, wpros, address(oracle)))
+        ))));
+        address implementation = address(new SlpPharosProxy());
+        slp0 = _newSlp(implementation, operators);
+        slp1 = _newSlp(implementation, operators);
+        vm.prank(owner);
+        vault.setSlpPharosProxy(address(slp0));
+
+        // Test-only setup for the source addresses that protected C05 migration must establish.
+        _setSource(3, address(slp0));
+        _setSource(4, address(slp1));
+    }
+
+    function test_PrincipalWithoutClaimCannotBeForwarded() public {
+        vm.deal(address(slp0), 100 ether);
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAmount.selector);
+        slp0.transferToRewardsVault(1 ether);
+        assertEq(slp0.totalRewardTransferred(), 0);
+        assertEq(vault.pendingReportableRewards(), 0);
+    }
+
+    function test_ForwardingRejectsAmountAboveAllowanceAndZero() public {
+        _claim(slp0, 10 ether);
+        vm.deal(address(slp0), 100 ether);
+        _nextBlock();
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAmount.selector);
+        slp0.transferToRewardsVault(11 ether);
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAmount.selector);
+        slp0.transferToRewardsVault(0);
+        assertEq(slp0.totalRewardTransferred(), 0);
+    }
+
+    function test_CVF1_ClaimAndForwardAreSeparateAndLatestClaimBlockBlocksOutstanding() public {
+        _claim(slp0, 10 ether);
+        assertEq(vault.pendingReportableRewards(), 0);
+        vm.deal(address(slp0), 100 ether);
+        vm.expectRevert(SlpPharosProxy.RewardClaimBlockNotPassed.selector);
+        slp0.transferToRewardsVault(10 ether);
+
+        _nextBlock();
+        _claim(slp0, 2 ether);
+        vm.expectRevert(SlpPharosProxy.RewardClaimBlockNotPassed.selector);
+        slp0.transferToRewardsVault(10 ether);
+        _nextBlock();
+        slp0.transferToRewardsVault(12 ether);
+        assertEq(slp0.totalRewardTransferred(), 12 ether);
+        assertEq(vault.pendingReportableRewards(), 12 ether);
+    }
+
+    function test_PartialForwardingConsumesOnlyTheAmountSentAndKeepsCashReceiptEvent() public {
+        _claim(slp0, 10 ether);
+        vm.deal(address(slp0), 10 ether);
+        _nextBlock();
+
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit SlpPharosRewardsVault.EthDeposited(address(slp0), 4 ether);
+        vm.expectEmit(true, false, false, true, address(slp0));
+        emit SlpPharosProxy.TransferredToRewardsVault(address(this), 4 ether);
+        slp0.transferToRewardsVault(4 ether);
+        assertEq(slp0.totalRewardTransferred(), 4 ether);
+        assertEq(vault.pendingReportableRewards(), 4 ether);
+        assertEq(address(slp0).balance, 6 ether);
+
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAmount.selector);
+        slp0.transferToRewardsVault(7 ether);
+        slp0.transferToRewardsVault(6 ether);
+        assertEq(slp0.totalRewardTransferred(), 10 ether);
+        assertEq(vault.pendingReportableRewards(), 10 ether);
+    }
+
+    function test_ForwardingRequiresFullOutstandingCashCoverageEvenForPartialAmount() public {
+        _claim(slp0, 10 ether);
+        vm.deal(address(slp0), 9 ether);
+        _nextBlock();
+        vm.expectRevert(SlpPharosProxy.InsufficientBalance.selector);
+        slp0.transferToRewardsVault(1 ether);
+        assertEq(slp0.totalRewardTransferred(), 0);
+        assertEq(address(vault).balance, 0);
+    }
+
+    function test_InvalidHistoricalCountersFailClosedOnCashSpending() public {
+        vm.store(address(slp0), bytes32(PROXY_STORAGE + 7), bytes32(uint256(1)));
+        assertEq(slp0.totalRewardClaimed(), 0);
+        assertEq(slp0.totalRewardTransferred(), 1);
+        vm.deal(address(slp0), 100 ether);
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAccounting.selector);
+        slp0.transferToRewardsVault(1);
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAccounting.selector);
+        slp0.bond(POOL0, 1);
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAccounting.selector);
+        slp0.batchBond(_pools(), _amounts(1, 1));
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAccounting.selector);
+        slp0.transferBack(1);
+    }
+
+    function test_SingleAndBatchClaimsRecordLatestNonzeroBlock() public {
+        staking.setClaimRewardAmount(3 ether);
+        vm.expectEmit(true, true, false, true, address(slp0));
+        emit SlpPharosProxy.RewardClaimed(address(this), POOL0, 3 ether);
+        slp0.claimReward(POOL0);
+        assertEq(_lastClaimBlock(slp0), vm.getBlockNumber());
+
+        _nextBlock();
+        vm.expectEmit(true, true, false, true, address(slp0));
+        emit SlpPharosProxy.RewardClaimed(address(this), POOL0, 3 ether);
+        vm.expectEmit(true, true, false, true, address(slp0));
+        emit SlpPharosProxy.RewardClaimed(address(this), POOL1, 3 ether);
+        slp0.batchClaimReward(_pools());
+        assertEq(_lastClaimBlock(slp0), vm.getBlockNumber());
+        assertEq(slp0.totalRewardClaimed(), 9 ether);
+        assertEq(slp0.totalRewardTransferred(), 0);
+    }
+
+    function test_EmptySkippedAndZeroReturnClaimsLeaveMarkerUnchanged() public {
+        _claim(slp0, 3 ether);
+        uint256 lastClaim = _lastClaimBlock(slp0);
+        _nextBlock();
+        slp0.batchClaimReward(new bytes32[](0));
+        assertEq(_lastClaimBlock(slp0), lastClaim);
+
+        staking.setClaimRewardAmount(0);
+        slp0.batchClaimReward(_pools());
+        assertEq(_lastClaimBlock(slp0), lastClaim);
+
+        // Model a successful native call returning zero even when the view is positive.
+        staking.setClaimRewardAmount(1);
+        vm.mockCall(STAKING, abi.encodeCall(MockStaking.claimReward, (POOL0)), abi.encode(uint256(0)));
+        vm.mockCall(STAKING, abi.encodeCall(MockStaking.claimReward, (POOL1)), abi.encode(uint256(0)));
+        slp0.claimReward(POOL0);
+        slp0.batchClaimReward(_pools());
+        assertEq(_lastClaimBlock(slp0), lastClaim);
+        assertEq(slp0.totalRewardClaimed(), 3 ether);
+    }
+
+    function test_BatchClaimFailureRollsBackCountersMarkerAndNativeState() public {
+        _claim(slp0, 3 ether);
+        uint256 lastClaim = _lastClaimBlock(slp0);
+        staking.settleReward(POOL1);
+        _nextBlock();
+        vm.mockCallRevert(STAKING, abi.encodeCall(MockStaking.claimReward, (POOL1)), abi.encodeWithSelector(MockFailure.selector));
+        vm.expectCall(STAKING, abi.encodeCall(MockStaking.claimReward, (POOL0)), 1);
+        vm.expectRevert(MockFailure.selector);
+        slp0.batchClaimReward(_pools());
+        assertEq(slp0.totalRewardClaimed(), 3 ether);
+        assertEq(_lastClaimBlock(slp0), lastClaim);
+        assertEq(staking.lastPoolId(), POOL1);
+    }
+
+    function test_BondBatchBondAndReturnSpendOnlyUnreservedFunds() public {
+        _claim(slp0, 10 ether);
+        vm.deal(address(slp0), 25 ether);
+        vm.expectRevert(SlpPharosProxy.AmountExceeds.selector);
+        slp0.bond(POOL0, 16 ether);
+        vm.expectRevert(SlpPharosProxy.AmountExceeds.selector);
+        slp0.batchBond(_pools(), _amounts(8 ether, 8 ether));
+        vm.expectRevert(SlpPharosProxy.InsufficientBalance.selector);
+        slp0.transferBack(16 ether);
+
+        slp0.bond(POOL0, 2 ether);
+        slp0.batchBond(_pools(), _amounts(3 ether, 4 ether));
+        slp0.transferBack(6 ether);
+        assertEq(slp0.totalBonded(), 9 ether);
+        assertEq(distributor.balance, 6 ether);
+        assertEq(address(slp0).balance, 10 ether);
+
+        // The cash shortfall saturates spendable balance at zero.
+        vm.deal(address(slp0), 9 ether);
+        vm.expectRevert(SlpPharosProxy.InsufficientBalance.selector);
+        slp0.transferBack(1);
+    }
+
+    function test_WithdrawalsRemainAvailableUnderShortfallAndGrantNoRewardAllowance() public {
+        _claim(slp0, 10 ether);
+        uint256 lastClaim = _lastClaimBlock(slp0);
+        _nextBlock();
+        staking.setUndelegateResult(14 ether, 99);
+        staking.setClaimStakeAmount(2 ether);
+        vm.deal(STAKING, 10 ether);
+
+        slp0.unbond(POOL0);
+        slp0.batchUnbond(_pools());
+        slp0.claim(POOL0);
+        slp0.batchClaim(_pools());
+        assertEq(slp0.totalUnbonded(), 42 ether);
+        assertEq(address(slp0).balance, 6 ether);
+        assertEq(slp0.totalRewardClaimed(), 10 ether);
+        assertEq(slp0.totalRewardTransferred(), 0);
+        assertEq(_lastClaimBlock(slp0), lastClaim);
+        assertEq(vault.pendingReportableRewards(), 0);
+    }
+
+    function test_ProxyAccountingIsIndependentAndBothSourcesCanFundVault() public {
+        _claim(slp0, 3 ether);
+        _nextBlock();
+        _claim(slp1, 5 ether);
+        vm.deal(address(slp0), 3 ether);
+        vm.deal(address(slp1), 5 ether);
+
+        slp0.transferToRewardsVault(3 ether);
+        vm.expectRevert(SlpPharosProxy.RewardClaimBlockNotPassed.selector);
+        slp1.transferToRewardsVault(5 ether);
+        _nextBlock();
+        slp1.transferToRewardsVault(5 ether);
+        assertEq(slp0.totalRewardClaimed(), 3 ether);
+        assertEq(slp0.totalRewardTransferred(), 3 ether);
+        assertEq(slp1.totalRewardClaimed(), 5 ether);
+        assertEq(slp1.totalRewardTransferred(), 5 ether);
+        assertEq(vault.pendingReportableRewards(), 8 ether);
+        vault.notifyOracle();
+        assertEq(address(slp0).balance, 8 ether);
+        assertEq(address(slp1).balance, 0);
+    }
+
+    function test_DepositSourcesAreIndependentOfReturnDestinationAndRoles() public {
+        vm.prank(owner);
+        vault.setSlpPharosProxy(address(this));
+        vm.expectRevert(SlpPharosRewardsVault.UnauthorizedRewardSource.selector);
+        vault.depositRewards{value: 1}();
+        vm.prank(address(slp0));
+        vm.expectRevert(SlpPharosRewardsVault.InvalidRewardAmount.selector);
+        vault.depositRewards();
+        assertEq(vault.pendingReportableRewards(), 0);
+
+        _forwardQualified(slp0, 1 ether);
+        assertEq(vault.pendingReportableRewards(), 1 ether);
+    }
+
+    function test_FullReportConsumesQualifiedRewardsAndPreservesOrdinaryAndForcedCash() public {
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit SlpPharosRewardsVault.EthDeposited(address(this), 7 ether);
+        (bool ok,) = address(vault).call{value: 7 ether}("");
+        assertTrue(ok);
+        new ForceNative{value: 11 ether}(payable(address(vault)));
+        assertEq(vault.pendingReportableRewards(), 0);
+        vm.expectRevert(SlpPharosRewardsVault.InvalidRewardAmount.selector);
+        vault.notifyOracle();
+
+        _forwardQualified(slp0, 10 ether);
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit SlpPharosRewardsVault.OracleNotified(address(this), 10 ether);
+        vault.notifyOracle();
+        assertEq(oracle.lastToken(), wpros);
+        assertEq(oracle.totalAmount(), 10 ether);
+        assertEq(oracle.updateCallCount(), 1);
+        assertEq(address(slp0).balance, 10 ether);
+        assertEq(vault.pendingReportableRewards(), 0);
+        assertEq(address(vault).balance, 18 ether);
+    }
+
+    function test_ReturnedRewardsCannotBeForwardedOrReportedAgainWithoutNewClaim() public {
+        _forwardQualified(slp0, 10 ether);
+        vault.notifyOracle();
+        assertEq(address(slp0).balance, 10 ether);
+        assertEq(slp0.totalRewardClaimed(), slp0.totalRewardTransferred());
+
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAmount.selector);
+        slp0.transferToRewardsVault(10 ether);
+        vm.expectRevert(SlpPharosRewardsVault.InvalidRewardAmount.selector);
+        vault.notifyOracle();
+        slp0.bond(POOL0, 10 ether);
+        assertEq(slp0.totalBonded(), 10 ether);
+        assertEq(oracle.updateCallCount(), 1);
+    }
+
+    function test_DepositFailureRollsBackForwarding() public {
+        _claim(slp0, 10 ether);
+        vm.deal(address(slp0), 10 ether);
+        _nextBlock();
+        _setSource(3, address(0));
+        vm.deal(address(0), 1);
+        vm.prank(address(0));
+        vm.expectRevert(SlpPharosRewardsVault.UnauthorizedRewardSource.selector);
+        vault.depositRewards{value: 1}();
+
+        vm.expectRevert(SlpPharosRewardsVault.UnauthorizedRewardSource.selector);
+        slp0.transferToRewardsVault(10 ether);
+        assertEq(slp0.totalRewardTransferred(), 0);
+        assertEq(slp0.totalRewardClaimed(), 10 ether);
+        assertEq(address(slp0).balance, 10 ether);
+        assertEq(vault.pendingReportableRewards(), 0);
+        assertEq(address(vault).balance, 0);
+    }
+
+    function test_MissingVaultCashPreventsAnyOracleUpdate() public {
+        _forwardQualified(slp0, 10 ether);
+        vm.deal(address(vault), 9 ether);
+        vm.expectRevert(SlpPharosRewardsVault.InsufficientRewardBalance.selector);
+        vault.notifyOracle();
+        _assertUnreported(10 ether, 9 ether);
+    }
+
+    function test_OracleFailureRollsBackPendingConsumption() public {
+        _forwardQualified(slp0, 10 ether);
+        vm.mockCallRevert(
+            address(oracle), abi.encodeCall(MockOracle.update, (wpros, 10 ether)), abi.encodeWithSelector(MockFailure.selector)
+        );
+        vm.expectRevert(MockFailure.selector);
+        vault.notifyOracle();
+        _assertUnreported(10 ether, 10 ether);
+    }
+
+    function test_ReturnFailureRollsBackOracleWritesAndPendingConsumption() public {
+        _forwardQualified(slp0, 10 ether);
+        vm.prank(owner);
+        vault.setSlpPharosProxy(address(oracle)); // MockOracle has no payable receive.
+        vm.expectCall(address(oracle), abi.encodeCall(MockOracle.update, (wpros, 10 ether)), 1);
+        vm.expectRevert(bytes4(keccak256("FailedCall()")));
+        vault.notifyOracle();
+        _assertUnreported(10 ether, 10 ether);
+    }
+
+    function test_CVF2_UnsetReturnDestinationAndZeroSetterAreRejected() public {
+        _forwardQualified(slp0, 10 ether);
+        // Model initialized proxy state before its return destination is wired.
+        vm.store(address(vault), bytes32(VAULT_STORAGE + 2), bytes32(0));
+        vm.expectRevert(SlpPharosRewardsVault.InvalidAddress.selector);
+        vault.notifyOracle();
+        vm.prank(owner);
+        vm.expectRevert(SlpPharosRewardsVault.InvalidAddress.selector);
+        vault.setSlpPharosProxy(address(0));
+        _assertUnreported(10 ether, 10 ether);
+    }
+
+    function test_DelayedNativeCreditWithPrincipalIsAnOperationalReconciliationDependency() public {
+        vm.deal(address(slp0), 100 ether);
+        _claim(slp0, 10 ether);
+        assertEq(address(slp0).balance, 100 ether);
+        _nextBlock();
+
+        // This mock records a real claim result and deliberately leaves native credit outstanding.
+        slp0.transferToRewardsVault(10 ether);
+        assertEq(address(slp0).balance, 90 ether);
+        assertEq(vault.pendingReportableRewards(), 10 ether);
+        assertEq(oracle.updateCallCount(), 0);
+    }
+
+    function _newSlp(address implementation, address[] memory operators) private returns (SlpPharosProxy slp) {
+        slp = SlpPharosProxy(payable(address(new ERC1967Proxy(
+            implementation, abi.encodeCall(SlpPharosProxy.initialize, (owner, operators, distributor, address(vault)))
+        ))));
+        slp.registerPoolId(POOL0);
+        slp.registerPoolId(POOL1);
+    }
+
+    function _setSource(uint256 offset, address source) private {
+        vm.store(address(vault), bytes32(VAULT_STORAGE + offset), bytes32(uint256(uint160(source))));
+    }
+
+    function _claim(SlpPharosProxy slp, uint256 amount) private {
+        staking.setClaimRewardAmount(amount);
+        slp.claimReward(POOL0);
+    }
+
+    function _forwardQualified(SlpPharosProxy slp, uint256 amount) private {
+        _claim(slp, amount);
+        _nextBlock();
+        vm.deal(address(slp), address(slp).balance + amount);
+        slp.transferToRewardsVault(amount);
+    }
+
+    function _lastClaimBlock(SlpPharosProxy slp) private view returns (uint256) {
+        return uint256(vm.load(address(slp), bytes32(PROXY_STORAGE + 8)));
+    }
+
+    function _nextBlock() private {
+        vm.roll(vm.getBlockNumber() + 1);
+    }
+
+    function _assertUnreported(uint256 pending, uint256 cash) private view {
+        assertEq(vault.pendingReportableRewards(), pending);
+        assertEq(address(vault).balance, cash);
+        assertEq(oracle.totalAmount(), 0);
+        assertEq(oracle.updateCallCount(), 0);
+        assertEq(address(slp0).balance, 0);
+    }
+
+    function _pools() private pure returns (bytes32[] memory result) {
+        result = new bytes32[](2);
+        result[0] = POOL0;
+        result[1] = POOL1;
+    }
+
+    function _amounts(uint256 first, uint256 second) private pure returns (uint256[] memory result) {
+        result = new uint256[](2);
+        result[0] = first;
+        result[1] = second;
+    }
+}
