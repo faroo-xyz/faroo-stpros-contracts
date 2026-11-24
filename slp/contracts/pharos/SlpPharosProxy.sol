@@ -43,6 +43,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         /// @notice Total amount transferred to the rewards vault via transferToRewardsVault.
         uint256 _totalRewardTransferred;
         uint256 _lastRewardClaimBlock;
+        bool _paused;
     }
 
     /// @notice Pharos Staking contract address.
@@ -62,6 +63,13 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
 
     /// @notice The role required to perform actions in this contract.
     bytes32 public constant WHITELIST_ROLE = keccak256("WHITELIST_ROLE");
+    bytes32 public constant GUARDIAN_ROLE = keccak256("GUARDIAN_ROLE");
+
+    event Paused(address account);
+    event Unpaused(address account);
+
+    error EnforcedPause();
+    error ExpectedPause();
 
     /// @notice Emitted when a pool id is whitelisted.
     /// @param sender The address that whitelisted the pool id.
@@ -128,6 +136,27 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
 
     constructor() {
         _disableInitializers();
+    }
+
+    modifier whenNotPaused() {
+        require(!paused(), EnforcedPause());
+        _;
+    }
+
+    function paused() public view returns (bool) {
+        return getSlpPharosProxyStorage()._paused;
+    }
+
+    function pause() external whenNotPaused {
+        if (!hasRole(DEFAULT_ADMIN_ROLE, msg.sender)) _checkRole(GUARDIAN_ROLE);
+        getSlpPharosProxyStorage()._paused = true;
+        emit Paused(msg.sender);
+    }
+
+    function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(paused(), ExpectedPause());
+        getSlpPharosProxyStorage()._paused = false;
+        emit Unpaused(msg.sender);
     }
 
     modifier checkPoolIdExists(bytes32 poolId) {
@@ -199,6 +228,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     function bond(bytes32 poolId, uint256 amount)
         external
+        whenNotPaused
         nonReentrant
         onlyRole(WHITELIST_ROLE)
         checkPoolIdExists(poolId)
@@ -220,6 +250,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     function batchBond(bytes32[] calldata poolIds, uint256[] calldata amounts)
         external
+        whenNotPaused
         nonReentrant
         onlyRole(WHITELIST_ROLE)
     {
@@ -246,7 +277,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @dev Unbonding will trigger a cooldown period defined by Pharos, after which the collateral can be claimed.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     /// @dev pooId unbond should waiting about 14 days on mainnet before claiming
-    function unbond(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) {
+    function unbond(bytes32 poolId) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
         (uint256 amount, uint256 unlockEpoch) = STAKING.undelegate(poolId);
 
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
@@ -260,7 +291,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @dev Unbonding will trigger a cooldown period defined by Pharos, after which the collateral can be claimed.
     /// @dev Emits one Unbonded event per pool; any native failure reverts the entire batch.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
-    function batchUnbond(bytes32[] calldata poolIds) external nonReentrant onlyRole(WHITELIST_ROLE) {
+    function batchUnbond(bytes32[] calldata poolIds) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
         uint256 totalAmount = 0;
 
@@ -278,7 +309,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @param poolId The pool id of the validator from which collateral will be claimed.
     /// @dev The collateral can only be claimed after the unlock epoch has been reached.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
-    function claim(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) {
+    function claim(bytes32 poolId) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
         uint256 beforeClaimBalance = address(this).balance;
         STAKING.claimStake(poolId);
         uint256 afterClaimBalance = address(this).balance;
@@ -293,7 +324,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     ///      reverts entirely if any single claim fails.
     /// @dev Emits one Claimed event per pool.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
-    function batchClaim(bytes32[] calldata poolIds) external nonReentrant onlyRole(WHITELIST_ROLE) {
+    function batchClaim(bytes32[] calldata poolIds) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
         for (uint256 i = 0; i < poolIds.length; ++i) {
             uint256 beforeClaimBalance = address(this).balance;
             STAKING.claimStake(poolIds[i]);
@@ -312,7 +343,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @dev The claimed amount is accumulated in `totalRewardClaimed` for reconciliation.
     /// @dev Reverts (from Pharos) with "No rewards to claim" if the pool has no claimable reward.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
-    function claimReward(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) {
+    function claimReward(bytes32 poolId) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
         uint256 rewardAmount = STAKING.claimReward(poolId);
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
         $._totalRewardClaimed += rewardAmount;
@@ -331,7 +362,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     ///      it may under-report catch-up rewards of freshly activated stake, which are simply claimed next time.
     /// @dev Emits one RewardClaimed event per claimed pool. Any native failure reverts the entire batch.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
-    function batchClaimReward(bytes32[] calldata poolIds) external nonReentrant onlyRole(WHITELIST_ROLE) {
+    function batchClaimReward(bytes32[] calldata poolIds) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
         uint256 totalRewardAmount = 0;
 
@@ -357,7 +388,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
 
     /// @notice Settles rewards for a specified validator pool.
     /// @param poolId The pool id of the validator for which rewards will be settled.
-    function settleReward(bytes32 poolId) external nonReentrant onlyRole(WHITELIST_ROLE) checkPoolIdExists(poolId) {
+    function settleReward(bytes32 poolId) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) checkPoolIdExists(poolId) {
         STAKING.settleReward(poolId);
     }
 
@@ -366,7 +397,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @dev Only refreshes the staking contract's reward accounting, no funds are moved; the call reverts
     ///      entirely if any pool id is not registered.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
-    function batchSettleReward(bytes32[] calldata poolIds) external nonReentrant onlyRole(WHITELIST_ROLE) {
+    function batchSettleReward(bytes32[] calldata poolIds) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
 
         for (uint256 i = 0; i < poolIds.length; ++i) {
@@ -381,6 +412,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @dev Emits a TransferredBack event upon successful transfer.
     function transferBack(uint256 amount)
         external
+        whenNotPaused
         nonReentrant
         onlyRole(WHITELIST_ROLE)
     {
@@ -397,7 +429,7 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     /// @dev `totalRewardClaimed() - totalRewardTransferred()` gives the amount still waiting to be forwarded.
     /// @dev Only accounts with the WHITELIST_ROLE can call this function.
     /// @dev Emits a TransferredToRewardsVault event upon successful transfer.
-    function transferToRewardsVault(uint256 amount) external nonReentrant onlyRole(WHITELIST_ROLE) {
+    function transferToRewardsVault(uint256 amount) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
         SlpPharosProxyStorage storage $ = getSlpPharosProxyStorage();
         uint256 outstanding = _outstandingRewards($);
         require(amount != 0 && amount <= outstanding, InvalidRewardAmount());

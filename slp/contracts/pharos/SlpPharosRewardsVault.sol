@@ -29,6 +29,7 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
         address _slp0RewardSource;
         address _slp1RewardSource;
         uint256 _pendingReportableRewards;
+        bool _paused;
     }
 
     // keccak256(abi.encode(uint256(keccak256("bifrost.storage.SlpPharosRewardsVault")) - 1)) & ~bytes32(uint256(0xff))
@@ -45,6 +46,13 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
 
     /// @notice The role required to perform actions in this contract.
     bytes32 public constant WHITELIST_ROLE = keccak256("WHITELIST_ROLE");
+    bytes32 public constant GUARDIAN_ROLE = keccak256("GUARDIAN_ROLE");
+
+    event Paused(address account);
+    event Unpaused(address account);
+
+    error EnforcedPause();
+    error ExpectedPause();
 
     /// @notice Emitted when ETH is deposited to the contract.
     /// @param sender The address that deposited ETH.
@@ -69,12 +77,33 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
         _disableInitializers();
     }
 
+    modifier whenNotPaused() {
+        require(!paused(), EnforcedPause());
+        _;
+    }
+
+    function paused() public view returns (bool) {
+        return getSlpPharosRewardsVaultStorage()._paused;
+    }
+
+    function pause() external whenNotPaused {
+        if (!hasRole(DEFAULT_ADMIN_ROLE, msg.sender)) _checkRole(GUARDIAN_ROLE);
+        getSlpPharosRewardsVaultStorage()._paused = true;
+        emit Paused(msg.sender);
+    }
+
+    function unpause() external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(paused(), ExpectedPause());
+        getSlpPharosRewardsVaultStorage()._paused = false;
+        emit Unpaused(msg.sender);
+    }
+
     /// @notice Fallback function to receive ETH deposits.
     receive() external payable {
         emit EthDeposited(msg.sender, msg.value);
     }
 
-    function depositRewards() external payable nonReentrant {
+    function depositRewards() external payable whenNotPaused nonReentrant {
         SlpPharosRewardsVaultStorage storage $ = getSlpPharosRewardsVaultStorage();
         require(
             msg.sender != address(0) && (msg.sender == $._slp0RewardSource || msg.sender == $._slp1RewardSource),
@@ -130,7 +159,7 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
         _report(amount);
     }
 
-    function _report(uint256 amount) private {
+    function _report(uint256 amount) private whenNotPaused {
         SlpPharosRewardsVaultStorage storage $ = getSlpPharosRewardsVaultStorage();
         require($._slpPharosProxy != address(0), InvalidAddress());
         uint256 pending = $._pendingReportableRewards;

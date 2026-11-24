@@ -35,6 +35,16 @@ contract ReportLimitOracleMock {
     }
 }
 
+interface IPauseControl {
+    function GUARDIAN_ROLE() external view returns (bytes32);
+    function getRoleAdmin(bytes32 role) external view returns (bytes32);
+    function grantRole(bytes32 role, address account) external;
+    function hasRole(bytes32 role, address account) external view returns (bool);
+    function paused() external view returns (bool);
+    function pause() external;
+    function unpause() external;
+}
+
 contract SlpRewardProvenanceTest is Test {
     error MockFailure();
 
@@ -693,6 +703,302 @@ contract SlpRewardProvenanceTest is Test {
         assertEq(slp0.totalRewardTransferred(), 3 ether);
         assertEq(slp0.totalBonded(), 3 ether);
         assertEq(staking.lastDelegatedValue(), 3 ether);
+    }
+
+    function test_C04_PauseAndRecoveryAuthorizationOnBothImplementations() public {
+        IPauseControl[2] memory targets = [IPauseControl(address(slp0)), IPauseControl(address(vault))];
+        address guardian = makeAddr("guardian");
+        address outsider = makeAddr("outsider");
+        for (uint256 i; i < targets.length; ++i) {
+            IPauseControl target = targets[i];
+            bytes32 role = target.GUARDIAN_ROLE();
+            assertEq(role, keccak256("GUARDIAN_ROLE"));
+            assertEq(target.getRoleAdmin(role), bytes32(0));
+            assertFalse(target.paused());
+            assertFalse(target.hasRole(role, guardian));
+
+            vm.expectRevert(_denied(address(this), role));
+            target.pause();
+            vm.prank(outsider);
+            vm.expectRevert(_denied(outsider, role));
+            target.pause();
+            vm.prank(owner);
+            vm.expectRevert(SlpPharosProxy.ExpectedPause.selector);
+            target.unpause();
+
+            vm.prank(owner);
+            target.grantRole(role, guardian);
+            vm.expectEmit(false, false, false, true, address(target));
+            emit SlpPharosProxy.Paused(guardian);
+            vm.prank(guardian);
+            target.pause();
+            assertTrue(target.paused());
+            vm.prank(guardian);
+            vm.expectRevert(SlpPharosProxy.EnforcedPause.selector);
+            target.pause();
+
+            address[3] memory denied = [guardian, address(this), outsider];
+            for (uint256 j; j < denied.length; ++j) {
+                vm.prank(denied[j]);
+                vm.expectRevert(_denied(denied[j], bytes32(0)));
+                target.unpause();
+            }
+            assertTrue(target.paused());
+
+            vm.expectEmit(false, false, false, true, address(target));
+            emit SlpPharosProxy.Unpaused(owner);
+            vm.prank(owner);
+            target.unpause();
+            assertFalse(target.paused());
+            vm.prank(owner);
+            vm.expectRevert(SlpPharosProxy.ExpectedPause.selector);
+            target.unpause();
+
+            vm.expectEmit(false, false, false, true, address(target));
+            emit SlpPharosProxy.Paused(owner);
+            vm.prank(owner);
+            target.pause();
+            assertTrue(target.paused());
+        }
+    }
+
+    function test_C04_AllActiveEntrypointsRejectAndResume() public {
+        _forwardQualified(slp0, 3 ether);
+        _claim(slp0, 2 ether);
+        _nextBlock();
+        vm.deal(address(slp0), 20 ether);
+        vm.deal(STAKING, 10 ether);
+        staking.setUndelegateResult(2 ether, 1);
+        staking.setClaimStakeAmount(1 ether);
+        vm.startPrank(owner);
+        slp0.grantRole(slp0.WHITELIST_ROLE(), owner);
+        vault.grantRole(vault.WHITELIST_ROLE(), owner);
+        slp0.pause();
+        vault.pause();
+        vm.stopPrank();
+
+        bytes32 beforeState = _activeState();
+        bytes[] memory calls = _activeSlpCalls();
+        vm.recordLogs();
+        for (uint256 i; i < calls.length; ++i) {
+            vm.prank(owner); // Also a Keeper, with no exemption while paused.
+            _assertPausedCall(address(slp0), calls[i]);
+        }
+        bytes32[] memory noPools = new bytes32[](0);
+        _assertPausedCall(address(slp0), abi.encodeCall(slp0.batchBond, (noPools, new uint256[](0))));
+        _assertPausedCall(address(slp0), abi.encodeCall(slp0.batchUnbond, (noPools)));
+        _assertPausedCall(address(slp0), abi.encodeCall(slp0.batchClaim, (noPools)));
+        _assertPausedCall(address(slp0), abi.encodeCall(slp0.batchClaimReward, (noPools)));
+        _assertPausedCall(address(slp0), abi.encodeCall(slp0.batchSettleReward, (noPools)));
+
+        vm.prank(address(slp0));
+        vm.expectRevert(SlpPharosRewardsVault.EnforcedPause.selector);
+        vault.depositRewards{value: 1 ether}();
+        vm.prank(owner);
+        _assertPausedCall(address(vault), abi.encodeWithSignature("notifyOracle()"));
+        vm.prank(owner);
+        _assertPausedCall(address(vault), abi.encodeWithSignature("notifyOracle(uint256)", 1 ether));
+        _assertCompoundingDisabled();
+        assertEq(vm.getRecordedLogs().length, 0);
+        assertEq(_activeState(), beforeState);
+
+        vm.startPrank(owner);
+        slp0.unpause();
+        vault.unpause();
+        vm.stopPrank();
+        for (uint256 i; i < calls.length; ++i) {
+            (bool ok, bytes memory reason) = address(slp0).call(calls[i]);
+            assertTrue(ok, string(reason));
+        }
+        assertEq(slp0.totalBonded(), 3 ether);
+        assertEq(slp0.totalUnbonded(), 6 ether);
+        assertEq(slp0.totalRewardClaimed(), 11 ether);
+        assertEq(slp0.totalRewardTransferred(), 4 ether);
+        assertEq(address(slp0).balance, 18 ether);
+        assertEq(distributor.balance, 1 ether);
+        assertEq(vault.pendingReportableRewards(), 4 ether);
+
+        vault.notifyOracle(1 ether);
+        assertEq(vault.pendingReportableRewards(), 3 ether);
+        vault.notifyOracle();
+        assertEq(vault.pendingReportableRewards(), 0);
+        assertEq(oracle.totalAmount(), 4 ether);
+        assertEq(oracle.updateCallCount(), 2);
+        assertEq(address(slp0).balance, 22 ether);
+        _assertCompoundingDisabled();
+    }
+
+    function test_C04_ThreeProxyPauseMatrix() public {
+        _forwardQualified(slp0, 2 ether);
+        _claim(slp0, 2 ether);
+        _claim(slp1, 2 ether);
+        _nextBlock();
+        vm.deal(address(slp0), 10 ether);
+        vm.deal(address(slp1), 10 ether);
+
+        IPauseControl[3] memory targets =
+            [IPauseControl(address(slp0)), IPauseControl(address(slp1)), IPauseControl(address(vault))];
+        for (uint256 mask; mask < 8; ++mask) {
+            uint256 snapshot = vm.snapshotState();
+            uint256 expectedMask;
+            for (uint256 i; i < targets.length; ++i) {
+                uint256 bit = 1 << i;
+                if (mask & bit == 0) continue;
+                vm.prank(owner);
+                targets[i].pause();
+                expectedMask |= bit;
+                _assertPauseMask(targets, expectedMask);
+            }
+            _assertPauseMask(targets, mask);
+            bool vaultPaused = mask & 4 != 0;
+            uint256 pending = 2 ether;
+            pending += _tryForward(slp0, mask & 1 != 0 || vaultPaused);
+            pending += _tryForward(slp1, mask & 2 != 0 || vaultPaused);
+            assertEq(vault.pendingReportableRewards(), pending);
+            uint256 cash = address(slp0).balance;
+            uint256 claimed = slp0.totalRewardClaimed();
+            uint256 transferred = slp0.totalRewardTransferred();
+            uint256 claimBlock = _lastClaimBlock(slp0);
+            if (vaultPaused) {
+                vm.expectRevert(SlpPharosRewardsVault.EnforcedPause.selector);
+                vault.notifyOracle(1 ether);
+            } else {
+                vault.notifyOracle(1 ether);
+            }
+            uint256 reported = vaultPaused ? 0 : 1 ether;
+            assertEq(address(slp0).balance, cash + reported);
+            assertEq(slp0.totalRewardClaimed(), claimed);
+            assertEq(slp0.totalRewardTransferred(), transferred);
+            assertEq(_lastClaimBlock(slp0), claimBlock);
+            assertEq(oracle.totalAmount(), reported);
+            assertEq(vault.pendingReportableRewards(), pending - reported);
+            assertEq(address(vault).balance, pending - reported);
+            for (uint256 i; i < targets.length; ++i) {
+                uint256 bit = 1 << i;
+                if (expectedMask & bit == 0) continue;
+                vm.prank(owner);
+                targets[i].unpause();
+                expectedMask &= ~bit;
+                _assertPauseMask(targets, expectedMask);
+            }
+            assertTrue(vm.revertToStateAndDelete(snapshot));
+        }
+    }
+
+    function test_C04_PassiveReceiptsAndAuthorizedConfigurationWhilePaused() public {
+        vm.startPrank(owner);
+        slp0.pause();
+        vault.pause();
+        slp0.unregisterPoolId(POOL1);
+        assertFalse(slp0.isPoolIdRegistered(POOL1));
+        slp0.registerPoolId(POOL1);
+        slp0.setBridgeVault(owner);
+        vault.setSlpPharosProxy(address(slp1));
+        slp0.grantRole(slp0.WHITELIST_ROLE(), owner);
+        vault.grantRole(vault.WHITELIST_ROLE(), owner);
+        slp0.revokeRole(slp0.WHITELIST_ROLE(), owner);
+        vault.revokeRole(vault.WHITELIST_ROLE(), owner);
+        vm.stopPrank();
+
+        bytes memory denied = _denied(address(this), bytes32(0));
+        bytes32 guardianRole = slp0.GUARDIAN_ROLE();
+        vm.expectRevert(denied);
+        slp0.unregisterPoolId(POOL1);
+        vm.expectRevert(denied);
+        slp0.setBridgeVault(distributor);
+        vm.expectRevert(denied);
+        vault.setSlpPharosProxy(address(slp0));
+        vm.expectRevert(denied);
+        slp0.grantRole(guardianRole, address(this));
+        vm.expectRevert(denied);
+        vault.grantRole(guardianRole, address(this));
+
+        vm.deal(address(this), 4 ether);
+        _sendPassive(address(slp0), 1 ether);
+        _sendPassive(address(vault), 1 ether);
+        new ForceNative{value: 1 ether}(payable(address(slp0)));
+        new ForceNative{value: 1 ether}(payable(address(vault)));
+        vm.deal(STAKING, 1 ether);
+        vm.prank(STAKING);
+        _sendPassive(address(slp0), 1 ether); // Simulated native staking refund.
+        vm.deal(address(slp0), 4 ether); // Simulated asynchronous node credit.
+        assertEq(address(slp0).balance, 4 ether);
+        assertEq(address(vault).balance, 2 ether);
+        assertEq(slp0.totalRewardClaimed(), 0);
+        assertEq(_lastClaimBlock(slp0), 0);
+        assertEq(slp0.totalRewardTransferred(), 0);
+        assertEq(vault.pendingReportableRewards(), 0);
+        assertEq(oracle.updateCallCount(), 0);
+        assertTrue(slp0.paused());
+        assertTrue(vault.paused());
+        assertEq(slp0.registeredPools().length, 2);
+        assertEq(slp0.getBridgeVault(), owner);
+        assertEq(slp0.getRewardsVault(), address(vault));
+        assertEq(vault.getSlpPharosProxy(), address(slp1));
+        assertEq(vault.getWPROS(), wpros);
+        assertEq(vault.getVTokenOracle(), address(oracle));
+    }
+
+    function _activeSlpCalls() private pure returns (bytes[] memory calls) {
+        bytes32[] memory pools = _pools();
+        calls = new bytes[](12);
+        calls[0] = abi.encodeCall(SlpPharosProxy.bond, (POOL0, 1 ether));
+        calls[1] = abi.encodeCall(SlpPharosProxy.batchBond, (pools, _amounts(1 ether, 1 ether)));
+        calls[2] = abi.encodeCall(SlpPharosProxy.unbond, (POOL0));
+        calls[3] = abi.encodeCall(SlpPharosProxy.batchUnbond, (pools));
+        calls[4] = abi.encodeCall(SlpPharosProxy.claim, (POOL0));
+        calls[5] = abi.encodeCall(SlpPharosProxy.batchClaim, (pools));
+        calls[6] = abi.encodeCall(SlpPharosProxy.settleReward, (POOL0));
+        calls[7] = abi.encodeCall(SlpPharosProxy.batchSettleReward, (pools));
+        calls[8] = abi.encodeCall(SlpPharosProxy.transferBack, (1 ether));
+        calls[9] = abi.encodeCall(SlpPharosProxy.transferToRewardsVault, (1 ether));
+        calls[10] = abi.encodeCall(SlpPharosProxy.claimReward, (POOL0));
+        calls[11] = abi.encodeCall(SlpPharosProxy.batchClaimReward, (pools));
+    }
+
+    function _activeState() private view returns (bytes32) {
+        return keccak256(abi.encode(
+            slp0.totalBonded(), slp0.totalUnbonded(), slp0.totalRewardClaimed(), slp0.totalRewardTransferred(),
+            _lastClaimBlock(slp0), vault.pendingReportableRewards(), oracle.totalAmount(), oracle.updateCallCount(),
+            address(slp0).balance, address(vault).balance, STAKING.balance, distributor.balance,
+            staking.lastPoolId(), staking.lastDelegatedValue()
+        ));
+    }
+
+    function _assertPausedCall(address target, bytes memory callData) private {
+        (bool ok, bytes memory reason) = target.call(callData);
+        assertFalse(ok);
+        assertEq(reason, abi.encodeWithSelector(SlpPharosProxy.EnforcedPause.selector));
+    }
+
+    function _assertCompoundingDisabled() private {
+        vm.expectRevert(abi.encodeWithSelector(SlpPharosProxy.DirectCompoundingDisabled.selector, POOL0));
+        slp0.compoundRewards(POOL0);
+    }
+
+    function _assertPauseMask(IPauseControl[3] memory targets, uint256 mask) private view {
+        for (uint256 i; i < targets.length; ++i) {
+            assertEq(targets[i].paused(), mask & (1 << i) != 0);
+        }
+    }
+
+    function _tryForward(SlpPharosProxy slp, bool blocked) private returns (uint256 moved) {
+        uint256 cash = address(slp).balance;
+        uint256 transferred = slp.totalRewardTransferred();
+        uint256 pending = vault.pendingReportableRewards();
+        uint256 vaultCash = address(vault).balance;
+        if (blocked) vm.expectRevert(SlpPharosProxy.EnforcedPause.selector);
+        slp.transferToRewardsVault(1 ether);
+        moved = blocked ? 0 : 1 ether;
+        assertEq(slp.totalRewardTransferred(), transferred + moved);
+        assertEq(address(slp).balance, cash - moved);
+        assertEq(vault.pendingReportableRewards(), pending + moved);
+        assertEq(address(vault).balance, vaultCash + moved);
+    }
+
+    function _sendPassive(address target, uint256 amount) private {
+        (bool ok,) = target.call{value: amount}("");
+        assertTrue(ok);
     }
 
     function _removePool(bytes32 poolId) private {
