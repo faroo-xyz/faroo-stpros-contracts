@@ -14,6 +14,27 @@ contract ForceNative {
     }
 }
 
+contract ReportLimitOracleMock {
+    error AmountAboveLimit();
+    error CooldownActive();
+
+    uint256 public constant LIMIT = 6 ether;
+    uint256 public constant COOLDOWN = 1 hours;
+    MockOracle private immutable recorder;
+    uint256 private lastReport;
+
+    constructor(MockOracle recorder_) {
+        recorder = recorder_;
+    }
+
+    function update(address token, uint256 amount) external {
+        if (amount > LIMIT) revert AmountAboveLimit();
+        if (lastReport != 0 && block.timestamp < lastReport + COOLDOWN) revert CooldownActive();
+        lastReport = block.timestamp;
+        recorder.update(token, amount);
+    }
+}
+
 contract SlpRewardProvenanceTest is Test {
     error MockFailure();
 
@@ -308,6 +329,93 @@ contract SlpRewardProvenanceTest is Test {
         assertEq(oracle.updateCallCount(), 1);
     }
 
+    function test_PartialReportsUseExactAmountsAndLegacyReportDrainsOnlyRemainingRewards() public {
+        (bool ok,) = address(vault).call{value: 7 ether}("");
+        assertTrue(ok);
+        new ForceNative{value: 11 ether}(payable(address(vault)));
+        assertEq(vault.pendingReportableRewards(), 0);
+        vm.expectRevert(SlpPharosRewardsVault.InvalidRewardAmount.selector);
+        vault.notifyOracle(1);
+
+        _forwardQualified(slp0, 10 ether);
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit SlpPharosRewardsVault.OracleNotified(address(this), 4 ether);
+        vault.notifyOracle(4 ether);
+        assertEq(oracle.lastToken(), wpros);
+        assertEq(oracle.lastAmount(), 4 ether);
+        assertEq(oracle.totalAmount(), 4 ether);
+        assertEq(vault.pendingReportableRewards(), 6 ether);
+        assertEq(address(vault).balance, 24 ether);
+        assertEq(address(slp0).balance, 4 ether);
+
+        vm.expectEmit(true, false, false, true, address(vault));
+        emit SlpPharosRewardsVault.OracleNotified(address(this), 6 ether);
+        vault.notifyOracle();
+        assertEq(oracle.lastAmount(), 6 ether);
+        assertEq(oracle.totalAmount(), 10 ether);
+        assertEq(vault.pendingReportableRewards(), 0);
+        assertEq(address(vault).balance, 18 ether);
+        assertEq(address(slp0).balance, 10 ether);
+
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAmount.selector);
+        slp0.transferToRewardsVault(4 ether);
+        vm.expectRevert(SlpPharosRewardsVault.InvalidRewardAmount.selector);
+        vault.notifyOracle(4 ether);
+        assertEq(oracle.updateCallCount(), 2);
+    }
+
+    function test_PartialReportRejectsZeroAndMoreThanPending() public {
+        _forwardQualified(slp0, 10 ether);
+        vm.expectRevert(SlpPharosRewardsVault.InvalidRewardAmount.selector);
+        vault.notifyOracle(0);
+        vm.expectRevert(SlpPharosRewardsVault.InvalidRewardAmount.selector);
+        vault.notifyOracle(10 ether + 1);
+        _assertUnreported(10 ether, 10 ether);
+    }
+
+    function test_BothReportOverloadsRequireWhitelistRole() public {
+        _forwardQualified(slp0, 10 ether);
+        bytes memory denied = abi.encodeWithSignature(
+            "AccessControlUnauthorizedAccount(address,bytes32)", owner, vault.WHITELIST_ROLE()
+        );
+        vm.expectRevert(denied);
+        vm.prank(owner);
+        vault.notifyOracle();
+        vm.expectRevert(denied);
+        vm.prank(owner);
+        vault.notifyOracle(1 ether);
+        _assertUnreported(10 ether, 10 ether);
+    }
+
+    function test_MockOracleLimitsAndCooldownApplyToSuccessivePartialReports() public {
+        ReportLimitOracleMock limitedOracle = new ReportLimitOracleMock(oracle);
+        vm.store(address(vault), bytes32(VAULT_STORAGE + 1), bytes32(uint256(uint160(address(limitedOracle)))));
+        _forwardQualified(slp0, 10 ether);
+
+        vm.expectRevert(ReportLimitOracleMock.AmountAboveLimit.selector);
+        vault.notifyOracle();
+        vm.expectRevert(ReportLimitOracleMock.AmountAboveLimit.selector);
+        vault.notifyOracle(7 ether);
+        _assertUnreported(10 ether, 10 ether);
+
+        vault.notifyOracle(6 ether);
+        vm.expectRevert(ReportLimitOracleMock.CooldownActive.selector);
+        vault.notifyOracle(1 ether);
+        assertEq(vault.pendingReportableRewards(), 4 ether);
+        assertEq(address(vault).balance, 4 ether);
+        assertEq(address(slp0).balance, 6 ether);
+        assertEq(oracle.totalAmount(), 6 ether);
+        assertEq(oracle.updateCallCount(), 1);
+
+        vm.warp(vm.getBlockTimestamp() + limitedOracle.COOLDOWN());
+        vault.notifyOracle(4 ether);
+        assertEq(vault.pendingReportableRewards(), 0);
+        assertEq(address(vault).balance, 0);
+        assertEq(address(slp0).balance, 10 ether);
+        assertEq(oracle.totalAmount(), 10 ether);
+        assertEq(oracle.updateCallCount(), 2);
+    }
+
     function test_DepositFailureRollsBackForwarding() public {
         _claim(slp0, 10 ether);
         vm.deal(address(slp0), 10 ether);
@@ -332,6 +440,8 @@ contract SlpRewardProvenanceTest is Test {
         vm.deal(address(vault), 9 ether);
         vm.expectRevert(SlpPharosRewardsVault.InsufficientRewardBalance.selector);
         vault.notifyOracle();
+        vm.expectRevert(SlpPharosRewardsVault.InsufficientRewardBalance.selector);
+        vault.notifyOracle(1 ether);
         _assertUnreported(10 ether, 9 ether);
     }
 
@@ -343,6 +453,13 @@ contract SlpRewardProvenanceTest is Test {
         vm.expectRevert(MockFailure.selector);
         vault.notifyOracle();
         _assertUnreported(10 ether, 10 ether);
+
+        vm.mockCallRevert(
+            address(oracle), abi.encodeCall(MockOracle.update, (wpros, 4 ether)), abi.encodeWithSelector(MockFailure.selector)
+        );
+        vm.expectRevert(MockFailure.selector);
+        vault.notifyOracle(4 ether);
+        _assertUnreported(10 ether, 10 ether);
     }
 
     function test_ReturnFailureRollsBackOracleWritesAndPendingConsumption() public {
@@ -353,6 +470,12 @@ contract SlpRewardProvenanceTest is Test {
         vm.expectRevert(bytes4(keccak256("FailedCall()")));
         vault.notifyOracle();
         _assertUnreported(10 ether, 10 ether);
+
+        vm.expectCall(address(oracle), abi.encodeCall(MockOracle.update, (wpros, 4 ether)), 1);
+        vm.expectRevert(bytes4(keccak256("FailedCall()")));
+        vault.notifyOracle(4 ether);
+        _assertUnreported(10 ether, 10 ether);
+        assertEq(address(oracle).balance, 0);
     }
 
     function test_CVF2_UnsetReturnDestinationAndZeroSetterAreRejected() public {
@@ -361,6 +484,8 @@ contract SlpRewardProvenanceTest is Test {
         vm.store(address(vault), bytes32(VAULT_STORAGE + 2), bytes32(0));
         vm.expectRevert(SlpPharosRewardsVault.InvalidAddress.selector);
         vault.notifyOracle();
+        vm.expectRevert(SlpPharosRewardsVault.InvalidAddress.selector);
+        vault.notifyOracle(1 ether);
         vm.prank(owner);
         vm.expectRevert(SlpPharosRewardsVault.InvalidAddress.selector);
         vault.setSlpPharosProxy(address(0));

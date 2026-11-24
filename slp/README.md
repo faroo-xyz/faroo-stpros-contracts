@@ -54,7 +54,7 @@ tools/verify/run.sh "$dest/slp-deployed-baseline" python3 -B -m unittest discove
 
 The Python tests locate only installed SVM candidates whose bytes match the approved compiler hash.
 `foundry.toml` remains frozen; test-only remappings are provided by `tools/check.sh`.
-The 76 original Solidity tests run against the deployed baseline. C01 tests in
+The 76 original Solidity tests run against the deployed baseline. C01 and C02 tests in
 `tests/SlpRewardProvenance.t.sol` run against the active sources and reuse the existing
 MockStaking, MockOracle and ERC1967Proxy fixtures. Foundry artifacts are separate
 from the canonical build evidence.
@@ -72,4 +72,13 @@ separate. Current mainnet fork tests are opt-in in `fork-tests/`; see `docs/SLP-
 Batch 3 evidence archive for the authenticated pin and execution qualifications. The original 76 mocks remain separate.
 
 Historical deployment verification covers the existing on-chain contracts. The C01
-candidate remains an independent review checkpoint with protected initialization in C05.
+and C02 candidates are review checkpoints. Protected initialization is planned for C05.
+
+## Candidate Keeper reporting
+
+Read `pendingReportableRewards()` for the qualified amount. Use `notifyOracle()`
+to report it all or `notifyOracle(uint256)` to specify a smaller amount in wei.
+Use the complete function signature when encoding either overload. Before submitting,
+the Keeper can call Oracle `canUpdate(wpros, amount)` to check the selected amount
+against the current per-report limits and cooldown. A successful report forwards
+exactly the reported amount to the configured SLP return destination.

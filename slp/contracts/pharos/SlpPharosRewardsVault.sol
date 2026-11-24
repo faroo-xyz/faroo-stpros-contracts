@@ -121,16 +121,22 @@ contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, Reentrancy
     }
 
     /// @notice Notifies the oracle with all pending qualified rewards.
-    /// @dev Only accounts with the WHITELIST_ROLE can call this function.
-    /// @dev Reverts with InvalidAddress if slpPharosProxy has not been set yet, so the balance can never be
-    ///      forwarded to the zero address (initialize leaves it unset; it is wired via setSlpPharosProxy).
     function notifyOracle() external nonReentrant onlyRole(WHITELIST_ROLE) {
+        _report(getSlpPharosRewardsVaultStorage()._pendingReportableRewards);
+    }
+
+    /// @notice Notifies the oracle with a specified amount of pending qualified rewards.
+    function notifyOracle(uint256 amount) external nonReentrant onlyRole(WHITELIST_ROLE) {
+        _report(amount);
+    }
+
+    function _report(uint256 amount) private {
         SlpPharosRewardsVaultStorage storage $ = getSlpPharosRewardsVaultStorage();
         require($._slpPharosProxy != address(0), InvalidAddress());
-        uint256 amount = $._pendingReportableRewards;
-        require(amount != 0, InvalidRewardAmount());
-        require(address(this).balance >= amount, InsufficientRewardBalance());
-        $._pendingReportableRewards = 0;
+        uint256 pending = $._pendingReportableRewards;
+        require(amount != 0 && amount <= pending, InvalidRewardAmount());
+        require(address(this).balance >= pending, InsufficientRewardBalance());
+        $._pendingReportableRewards = pending - amount;
         IOracle($._vTokenOracle).update($._WPROS, amount);
         Address.sendValue(payable($._slpPharosProxy), amount);
 
