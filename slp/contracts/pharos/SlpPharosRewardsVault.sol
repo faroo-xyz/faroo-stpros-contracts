@@ -24,12 +24,13 @@ interface ISlpRewardRoute {
 
 contract SlpPharosRewardsVault is AccessControlEnumerableUpgradeable, ReentrancyGuardUpgradeable {
     /// @notice Storage structure for the SlpPharosRewardsVault contract.
+    /// @custom:storage-location erc7201:bifrost.storage.SlpPharosRewardsVault
     struct SlpPharosRewardsVaultStorage {
         /// @notice Address of the WPROS token contract.
         address _WPROS;
         /// @notice Address of the _vTokenOracle contract.
         address _vTokenOracle;
-        /// @notice Address of the _slpPharosProxy contract.
+        /// @notice Destination for the native proceeds of a reward report.
         address _slpPharosProxy;
         address _slp0RewardSource;
         address _slp1RewardSource;

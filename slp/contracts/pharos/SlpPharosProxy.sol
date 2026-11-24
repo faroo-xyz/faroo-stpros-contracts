@@ -28,10 +28,11 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
     using EnumerableSet for EnumerableSet.Bytes32Set;
 
     /// @notice Storage structure for the SlpPharosProxy contract.
+    /// @custom:storage-location erc7201:bifrost.storage.SlpPharosProxy
     struct SlpPharosProxyStorage {
         /// @notice Set of whitelisted validator pool Ids.
         EnumerableSet.Bytes32Set _poolIds;
-        /// @notice Address of the bridge vault contract.
+        /// @notice Destination for returned staking principal.
         address _bridgeVault;
         /// @notice Address of the rewards vault contract.
         address _rewardsVault;
