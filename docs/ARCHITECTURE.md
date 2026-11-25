@@ -130,8 +130,8 @@ or in the BridgeVault.
 
 `BridgeVault` (`contracts/BridgeVault.sol`) holds the liquidity that pays redemption claims.
 
-- It registers StPROS for the WPROS asset with the wrapped-native flag (`weth()` = WPROS). Redemption liquidity is
-  measured in **native PROS**. `getBalance(WPROS)` returns `address(this).balance`.
+- With `weth()` set to WPROS, redemption liquidity is measured in **native PROS**.
+  `getBalance(WPROS)` returns `address(this).balance`.
 - WPROS held directly by BridgeVault is excluded from available redemption liquidity until it is unwrapped. The
   existing operational procedure monitors BridgeVault's WPROS balance and calls the permissionless `unwrapWrapped()`
   when needed.
@@ -139,6 +139,36 @@ or in the BridgeVault.
 - Only a registered vToken (StPROS) can pay out, and only its own asset, through `withdrawToken` or
   `withdrawTokenWrapped`. Both are blocked while BridgeVault is paused.
 - `emergencyWithdraw` is owner-only (the Timelock).
+
+#### Wrapped-native registration
+
+The stPROS product uses WPROS as its sole canonical wrapped-native redemption asset. BridgeVault intentionally uses
+one global `weth` value across all registrations to support this single-asset design.
+The Pharos Mainnet snapshot at block 20,815,667 records the StPROS proxy as the WPROS registration and `weth()`
+as WPROS. See the [pinned parameter snapshot](PARAMETERS.md#bridgevault-and-slpdistributor).
+
+Only the owner can change registrations through `setVToken`. Verified snapshots at blocks 20,815,667 and 23,285,512
+recorded the Timelock as BridgeVault owner. See [governance roles](GOVERNANCE.md#roles).
+
+- Enabling a registration with `isWeth = true` sets or replaces `weth` with that vToken's asset. Enabling one
+  with `isWeth = false` leaves the slot as it is.
+- Disabling a registration clears `weth` if the vToken's asset equals the currently stored value, regardless of
+  the `isWeth` argument. `VTokenSet` echoes the input flag, which alone does not establish the resulting
+  configuration. Use `WethChanged` to track slot writes and read `weth()` to confirm the result.
+
+Governance reviews must preserve the StPROS/WPROS relationship. Check the following before execution against the
+verified current state and the expected result of the proposed calls. Check them again at a verified
+post-execution block:
+
+1. `vTokenAddresses(StPROS)` is true and `StPROS.asset()` is the canonical WPROS.
+2. `vTokenByAsset(WPROS)` returns the intended StPROS proxy and `weth()` equals the canonical WPROS.
+3. `getBalance(WPROS)` reflects BridgeVault's native PROS balance, and both the wrapped and native-preferred
+   claims follow the documented [payout paths](INTEGRATION.md#claim-functions).
+
+Owner-only access is enforced on-chain. Preserving the canonical configuration depends on governance review and
+state checks. If `weth` is cleared or replaced with another asset, `getBalance(WPROS)` reads the vault's WPROS token
+balance. This can understate redemption liquidity. A wrapped payout that reaches the asset check reverts, and a
+native-preferred claim can pay WPROS directly from the vault's token balance without trying native PROS.
 
 ### SlpDistributor
 
