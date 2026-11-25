@@ -91,8 +91,9 @@ stateDiagram-v2
    request time; a later governance change does not affect existing records. Current value:
    [PARAMETERS.md](PARAMETERS.md#redemption-queue).
 3. **Liquidity.** A mature record is payable only when
-   `getTotalBalance() = BridgeVault liquidity + completedWithdrawal` exceeds the record's `queued` baseline. The
-   baseline is the total of all requests made before it, across all users: the queue is first-in, first-out globally.
+   `getTotalBalance() = BridgeVault native PROS balance + completedWithdrawal` exceeds the record's `queued` baseline.
+   The baseline is the total of all requests made before it, across all users: the queue is first-in, first-out
+   globally. See [BridgeVault liquidity accounting](ARCHITECTURE.md#bridgevault).
 4. **Claim.** The owner calls one of the claim functions. They walk the owner's records in order, pay what is payable
    and stop at the first record that is not mature or not funded. A record can be paid in part; the remainder stays
    queued.
@@ -124,12 +125,13 @@ waiting period. Liquidity depends on operations, including Pharos unbonding ([SL
 | `withdrawComplete(uint256 maxRecords)` | WPROS | `msg.sender` | their receiver |
 | `withdrawComplete(address receiver)` | WPROS | `receiver` | their receiver |
 | `withdrawComplete(address receiver, uint256 maxRecords)` | WPROS | `receiver` | their receiver |
-| `withdrawCompleteToPROS()` | native PROS | `msg.sender` | their receiver |
-| `withdrawCompleteToPROS(uint256 maxRecords)` | native PROS | `msg.sender` | their receiver |
+| `withdrawCompleteToPROS()` | Native PROS first, WPROS if the native transfer fails | `msg.sender` | their receiver |
+| `withdrawCompleteToPROS(uint256 maxRecords)` | Native PROS first, WPROS if the native transfer fails | `msg.sender` | their receiver |
 
 - Every claim function returns the total amount paid, which can be 0.
 - `maxRecords` bounds the number of records fully consumed in one call (0 means no limit). Use it to bound gas.
-- Native payouts fall back to WPROS if the receiver rejects native PROS.
+- A successful payout through `withdrawCompleteToPROS` can arrive in either asset. Use any `withdrawComplete`
+  overload when the payout asset must be WPROS.
 - Claims work while StPROS or the Oracle is paused. A claim that would pay something reverts while the BridgeVault is
   paused.
 - These functions are overloaded. In ethers v6 call them by full signature, for example
@@ -305,9 +307,9 @@ contract StPROSDepositor {
 interface IERC20Like { function transfer(address to, uint256 value) external returns (bool); }
 ```
 
-A contract that **holds** stPROS and redeems it is the owner of the record and must call the claim itself. It must be
-able to receive WPROS or native PROS. Native payouts send PROS with a plain `call`; if that fails, the payout is sent
-as WPROS.
+A contract that **holds** stPROS and redeems it is the owner of the record and must call the claim itself. A contract
+receiving a payout through `withdrawCompleteToPROS` should handle both assets described under
+[Claim functions](#claim-functions).
 
 ## Events and indexing
 

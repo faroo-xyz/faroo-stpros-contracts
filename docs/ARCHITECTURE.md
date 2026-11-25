@@ -71,8 +71,9 @@ asset is WPROS.
   the Oracle from its pool `T` / `V`, not from a token balance.
 - **Redemption requests.** ERC-4626 `withdraw` / `redeem` burn the owner's shares, call `Oracle.onRedeem` and append a
   `Withdrawal` record to the owner's queue. No asset leaves at this point.
-- **Claims.** `withdrawComplete*` pay matured, funded records from the BridgeVault: WPROS for `withdrawComplete`,
-  native PROS for `withdrawCompleteToPROS`.
+- **Claims.** `withdrawComplete*` pay matured, funded records from BridgeVault. All `withdrawComplete` overloads pay
+  WPROS. `withdrawCompleteToPROS` prefers native PROS with a WPROS fallback.
+  See [claim functions](INTEGRATION.md#claim-functions).
 - **Commission.** `mintCommission` can be called only by the Oracle; it mints commission shares to the Treasury.
 - **Controls.** Owner (the Timelock) setters, guardian pause and owner-only unpause come from
   `GuardedOwnableUpgradeable`. Claims are not blocked by a StPROS pause; they depend on the BridgeVault (below).
@@ -126,13 +127,14 @@ or in the BridgeVault.
 
 `BridgeVault` (`contracts/BridgeVault.sol`) holds the liquidity that pays redemption claims.
 
-- It registers StPROS for the WPROS asset with the wrapped-native flag (`weth()` = WPROS). Its WPROS balance for
-  accounting is its **native PROS balance**: `getBalance(WPROS)` returns `address(this).balance`.
+- It registers StPROS for the WPROS asset with the wrapped-native flag (`weth()` = WPROS). Redemption liquidity is
+  measured in **native PROS**. `getBalance(WPROS)` returns `address(this).balance`.
+- WPROS held directly by BridgeVault is excluded from available redemption liquidity until it is unwrapped. The
+  existing operational procedure monitors BridgeVault's WPROS balance and calls the permissionless `unwrapWrapped()`
+  when needed.
 - It accepts native PROS from any sender (`receive()`); the keeper sends liquidity through the SlpDistributor.
-- Only a registered vToken (StPROS) can pay out, and only its own asset, through `withdrawToken` (native, with WPROS
-  fallback when the receiver rejects native) or `withdrawTokenWrapped` (wraps and sends WPROS). Both are blocked while
-  the BridgeVault is paused.
-- WPROS donated to the vault does not count as liquidity until anyone calls `unwrapWrapped()`.
+- Only a registered vToken (StPROS) can pay out, and only its own asset, through `withdrawToken` or
+  `withdrawTokenWrapped`. Both are blocked while BridgeVault is paused.
 - `emergencyWithdraw` is owner-only (the Timelock).
 
 ### SlpDistributor
