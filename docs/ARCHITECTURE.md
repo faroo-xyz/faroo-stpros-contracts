@@ -271,10 +271,11 @@ sequenceDiagram
     BV-->>Owner: WPROS or PROS (to the record's receiver)
 ```
 
-- **Fixed amount.** The PROS amount is fixed when the request is made. Later yield reports do not change it, and the
-  request earns no further yield.
-- **Waiting period.** Each record stores the `unbondingPeriod` in force when it was created. A later change of the
-  global setting does not affect existing records.
+- **Fixed amount.** A redemption request burns shares and fixes the PROS amount in the same transaction. Later yield
+  reports and Oracle exchange-rate corrections leave that amount unchanged. Under the accepted product design, a
+  downward correction lowers the exchange rate for remaining shareholders and leaves existing queued liabilities intact.
+- **Waiting period.** The `unbondingPeriod` stored at request time determines when the record can become eligible for
+  a claim, subject to liquidity. A later change of the global setting does not affect existing records.
 - **Global FIFO.** Each record stores `queued`, the cumulative requested amount before it. Let `available` =
   `BridgeVault.getBalance(WPROS) + completedWithdrawal`, as returned by `getTotalBalance()`. A matured record can be paid
   `min(available − queued, pending)`. Earlier requests are therefore served first, across all users.

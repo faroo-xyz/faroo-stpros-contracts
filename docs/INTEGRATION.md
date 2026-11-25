@@ -339,7 +339,8 @@ receiving a payout through `withdrawCompleteToPROS` should handle both assets de
 ## Risks for integrators
 
 - **Pricing.** The rate depends on yield reports from one reporter, within on-chain limits. Governance can correct
-  `T` downwards (`Oracle.setTokenAmount`). Requests made before an announced correction keep their fixed amounts.
+  `T` downwards (`Oracle.setTokenAmount`).
+  See [how corrections affect outstanding requests and remaining shares](ARCHITECTURE.md#redemption-request-and-claim).
 - **Commission.** Commission is minted on every amount the Oracle accepts as a report. Non-reward funds reported by
   mistake raise the rate and are charged commission too; this is guarded operationally, not by the contracts
   ([SLP-STAKING.md](SLP-STAKING.md#known-risk-principal-reported-as-yield)).
