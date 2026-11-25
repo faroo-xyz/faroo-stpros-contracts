@@ -331,6 +331,37 @@ contract SlpPharosProxy is AccessControlEnumerableUpgradeable, ReentrancyGuardUp
         $._totalUnbonded += totalAmount;
     }
 
+    /// @notice Queues withdrawal of the specified amount of effective stake from a validator pool.
+    /// @dev The cumulative amount and event include any rewards queued by native staking.
+    function unbond(bytes32 poolId, uint256 amount) external whenNotPaused nonReentrant onlyRole(WHITELIST_ROLE) {
+        uint256 queuedAmount = _queuePartialUnbond(poolId, amount);
+        getSlpPharosProxyStorage()._totalUnbonded += queuedAmount;
+    }
+
+    /// @notice Queues withdrawals of the specified amounts of effective stake in order.
+    /// @dev Each amount corresponds to the pool at the same index. Any native failure reverts the batch.
+    function batchUnbond(bytes32[] calldata poolIds, uint256[] calldata amounts)
+        external
+        whenNotPaused
+        nonReentrant
+        onlyRole(WHITELIST_ROLE)
+    {
+        require(poolIds.length == amounts.length, MismatchLength());
+
+        uint256 totalQueued;
+        for (uint256 i = 0; i < poolIds.length; ++i) {
+            totalQueued += _queuePartialUnbond(poolIds[i], amounts[i]);
+        }
+
+        getSlpPharosProxyStorage()._totalUnbonded += totalQueued;
+    }
+
+    function _queuePartialUnbond(bytes32 poolId, uint256 amount) private returns (uint256 queuedAmount) {
+        uint256 unlockEpoch;
+        (queuedAmount, unlockEpoch) = STAKING.undelegatePartial(poolId, amount);
+        emit Unbonded(msg.sender, poolId, queuedAmount, unlockEpoch);
+    }
+
     /// @notice Claims collateral after the unbonding cooldown period has passed.
     /// @param poolId The pool id of the validator from which collateral will be claimed.
     /// @dev The collateral can only be claimed after the unlock epoch has been reached.

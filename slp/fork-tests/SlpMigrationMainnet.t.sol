@@ -2,6 +2,7 @@
 pragma solidity 0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 import {IStaking} from "../contracts/interfaces/pharos/IStaking.sol";
 import {SlpPharosProxy} from "../contracts/pharos/SlpPharosProxy.sol";
 import {SlpPharosRewardsVault} from "../contracts/pharos/SlpPharosRewardsVault.sol";
@@ -36,7 +37,16 @@ interface ISlpOracleForkView {
     function updateInterval() external view returns (uint256);
 }
 
+interface IStakingV5ForkView {
+    function currentEpoch() external view returns (uint256);
+    function getActiveWithdrawalRequestIdsV5(bytes32 pool, address delegator) external view returns (uint256[] memory);
+    function getWithdrawalRequestV5(bytes32 pool, address delegator, uint256 requestId)
+        external view returns (uint256 amount, uint256 principal, uint256 reward, uint256 unlockEpoch, bool active);
+}
+
 contract SlpMigrationMainnetTest is Test {
+    using stdStorage for StdStorage;
+
     SlpPharosProxy private constant SLP0 = SlpPharosProxy(payable(0xEC1d6163e05B3F5D0FB8F354881F6c8B793ad612));
     SlpPharosProxy private constant SLP1 = SlpPharosProxy(payable(0xc53D2c9DD1e488E23Ff77E219Ca68d8138F90C2C));
     SlpPharosRewardsVault private constant VAULT =
@@ -57,6 +67,11 @@ contract SlpMigrationMainnetTest is Test {
     bytes32 private constant GUARDIAN_ROLE = keccak256("GUARDIAN_ROLE");
     bytes32 private constant MATURE_POOL = 0x457c892f0977105cd2dc90bebecda39a9fc3a0f3093f73d05cce2723e4aaef14;
     uint256 private constant MATURE_PRINCIPAL = 56_632_430_307_417_863_359_282;
+    bytes32 private constant PARTIAL_POOL = 0xaecb1e6d44e8921b5b9b8e04f95d5a78776ee76d2eb7404fb002ab7fed86bedc;
+    bytes32 private constant SLP1_POOL = 0x64a770630ef68f843ea2f13a08e6c3121ff07f11b443da779eee824d6f3248fc;
+    uint256 private constant PARTIAL_STAKE = 57_834_371_502_267_923_735_754;
+    IStaking private constant STAKING = IStaking(0x4100000000000000000000000000000000000000);
+    IStakingV5ForkView private constant V5 = IStakingV5ForkView(address(STAKING));
 
     struct Batch {
         address[] targets;
@@ -87,8 +102,7 @@ contract SlpMigrationMainnetTest is Test {
             assertTrue(ISlpAccess(proxy).hasRole(WHITELIST, KEEPER));
             assertEq(ISlpAccess(proxy).getRoleMembers(GUARDIAN_ROLE).length, 0);
         }
-        assertEq(SLP0.totalRewardClaimed(), SLP0.totalRewardTransferred());
-        assertEq(SLP1.totalRewardClaimed(), SLP1.totalRewardTransferred());
+        if (block.number != 23_913_556) _assertRewardCountersReconciled();
     }
 
     function test_FullBatchPreservesStateAndConfiguresPauseAndSources() public {
@@ -209,6 +223,325 @@ contract SlpMigrationMainnetTest is Test {
         assertEq(staking.getDelegator(MATURE_POOL, address(SLP0)).pendingWithdrawStake, 0);
         assertEq(SLP0.totalRewardClaimed(), claimed);
         assertEq(VAULT.pendingReportableRewards(), 0);
+    }
+
+    function test_C09_AmountBoundariesAfterUpgrade() public {
+        assertEq(block.number, 23_913_556);
+        _upgradeCandidate();
+        assertEq(STAKING.getDelegator(PARTIAL_POOL, address(SLP0)).stake, PARTIAL_STAKE);
+        uint256 beforeUnbonded = SLP0.totalUnbonded();
+
+        _expectPartialRevert(0, "Withdrawal amount must be greater than zero");
+        _expectPartialRevert(PARTIAL_STAKE + 1, "Insufficient stake");
+        _expectPartialRevert(PARTIAL_STAKE - 1 ether + 1, "Must withdraw all or maintain minDelegatorStake");
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 0);
+        assertEq(SLP0.totalUnbonded(), beforeUnbonded);
+
+        uint256 snapshot = vm.snapshotState();
+        vm.expectEmit(true, true, true, true, address(SLP0));
+        emit SlpPharosProxy.Unbonded(KEEPER, PARTIAL_POOL, 1, 2166);
+        vm.prank(KEEPER);
+        SLP0.unbond(PARTIAL_POOL, 1);
+        assertEq(SLP0.totalUnbonded(), beforeUnbonded + 1);
+        assertEq(STAKING.getDelegator(PARTIAL_POOL, address(SLP0)).stake, PARTIAL_STAKE - 1);
+        assertTrue(vm.revertToStateAndDelete(snapshot));
+
+        snapshot = vm.snapshotState();
+        vm.prank(KEEPER);
+        SLP0.unbond(PARTIAL_POOL, PARTIAL_STAKE - 1 ether);
+        assertEq(STAKING.getDelegator(PARTIAL_POOL, address(SLP0)).stake, 1 ether);
+        assertEq(SLP0.totalUnbonded(), beforeUnbonded + PARTIAL_STAKE - 1 ether);
+        assertTrue(vm.revertToStateAndDelete(snapshot));
+
+        vm.prank(KEEPER);
+        SLP0.unbond(PARTIAL_POOL, PARTIAL_STAKE);
+        assertEq(STAKING.getDelegator(PARTIAL_POOL, address(SLP0)).stake, 0);
+        assertEq(SLP0.totalUnbonded(), beforeUnbonded + PARTIAL_STAKE);
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 1);
+    }
+
+    function test_C09_RewardIncludedInNativeQueueWithoutRecognizingRevenue() public {
+        assertEq(block.number, 22_640_026);
+        _upgradeCandidate();
+        uint256 amount = PARTIAL_STAKE / 2;
+        uint256 expectedReward = 7_559_973_449_133_875_252;
+        uint256 queued = amount + expectedReward;
+        assertEq(STAKING.getDelegatorReward(PARTIAL_POOL, address(SLP0)), expectedReward * 2 + 1);
+        uint256 beforeUnbonded = SLP0.totalUnbonded();
+        bytes32 rewardState = _rewardState();
+
+        vm.expectEmit(true, true, true, true, address(SLP0));
+        emit SlpPharosProxy.Unbonded(KEEPER, PARTIAL_POOL, queued, 2081);
+        vm.prank(KEEPER);
+        SLP0.unbond(PARTIAL_POOL, amount);
+
+        uint256[] memory ids = _ids(SLP0, PARTIAL_POOL);
+        assertEq(ids.length, 1);
+        (uint256 actual, uint256 principal, uint256 reward, uint256 epoch, bool active) =
+            V5.getWithdrawalRequestV5(PARTIAL_POOL, address(SLP0), ids[0]);
+        assertEq(actual, queued);
+        assertEq(principal, amount);
+        assertEq(reward, expectedReward);
+        assertEq(epoch, 2081);
+        assertTrue(active);
+        assertEq(SLP0.totalUnbonded(), beforeUnbonded + queued);
+        _setNativeEpoch(epoch);
+        uint256 cash = address(SLP0).balance;
+        vm.prank(KEEPER);
+        SLP0.claim(PARTIAL_POOL);
+        // A regular EVM fork observes the principal transfer, independently of node minting.
+        assertEq(address(SLP0).balance - cash, principal);
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 0);
+        assertEq(_rewardState(), rewardState);
+        vm.prank(KEEPER);
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAmount.selector);
+        SLP0.transferToRewardsVault(1);
+    }
+
+    function test_C09_PendingActivationAndCrossPoolRollback() public {
+        assertEq(block.number, 23_913_556);
+        _upgradeCandidate();
+        bytes32[] memory pools = new bytes32[](2);
+        pools[0] = PARTIAL_POOL;
+        pools[1] = MATURE_POOL;
+        uint256[] memory amounts = new uint256[](2);
+        amounts[0] = 2 ether;
+        amounts[1] = 1 ether;
+
+        vm.prank(KEEPER);
+        SLP0.bond(MATURE_POOL, 1 ether);
+        assertEq(STAKING.getDelegator(MATURE_POOL, address(SLP0)).pendingStake, 1 ether);
+        uint256 beforeUnbonded = SLP0.totalUnbonded();
+        vm.prank(KEEPER);
+        vm.expectRevert(bytes("delegator has pending stake, not allowed to undelegate"));
+        SLP0.batchUnbond(pools, amounts);
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 0);
+        assertEq(_ids(SLP0, MATURE_POOL).length, 0);
+        assertEq(STAKING.getDelegator(PARTIAL_POOL, address(SLP0)).stake, PARTIAL_STAKE);
+        assertEq(STAKING.getDelegator(MATURE_POOL, address(SLP0)).pendingStake, 1 ether);
+        assertEq(SLP0.totalUnbonded(), beforeUnbonded);
+    }
+
+    function test_C09_MixedMaturityWithPartialAndFullExits() public {
+        assertEq(block.number, 23_913_556);
+        _upgradeCandidate();
+        bytes32 rewardState = _rewardState();
+        uint256 beforeUnbonded = SLP0.totalUnbonded();
+        uint256 cash = address(SLP0).balance;
+
+        vm.prank(KEEPER);
+        SLP0.unbond(PARTIAL_POOL, 100 ether);
+        _expectNoClaim(PARTIAL_POOL);
+        _setNativeEpoch(2083);
+
+        vm.prank(KEEPER);
+        SLP0.unbond(PARTIAL_POOL, 200 ether);
+        vm.prank(KEEPER);
+        SLP0.unbond(PARTIAL_POOL);
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 3);
+        assertEq(SLP0.totalUnbonded(), beforeUnbonded + PARTIAL_STAKE);
+
+        _setNativeEpoch(2166);
+        bytes32[] memory pools = new bytes32[](2);
+        pools[0] = PARTIAL_POOL;
+        pools[1] = MATURE_POOL;
+        vm.prank(KEEPER);
+        vm.expectRevert(bytes("No withdrawable stake"));
+        SLP0.batchClaim(pools);
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 3);
+        assertEq(address(SLP0).balance, cash);
+
+        vm.prank(KEEPER);
+        SLP0.claim(PARTIAL_POOL);
+        assertEq(address(SLP0).balance - cash, 100 ether);
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 2);
+        _expectNoClaim(PARTIAL_POOL);
+
+        _setNativeEpoch(2167);
+        bytes32[] memory onePool = new bytes32[](1);
+        onePool[0] = PARTIAL_POOL;
+        vm.prank(KEEPER);
+        SLP0.batchClaim(onePool);
+        assertEq(address(SLP0).balance - cash, PARTIAL_STAKE);
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 0);
+        _expectNoClaim(PARTIAL_POOL);
+        assertEq(_rewardState(), rewardState);
+    }
+
+    function test_C09_PauseGovernanceRecoveryAndRemovedPool() public {
+        assertEq(block.number, 23_913_556);
+        _upgradeCandidate();
+        assertTrue(SLP0.isPoolIdRegistered(PARTIAL_POOL));
+        _governSlp(abi.encodeCall(SLP0.unregisterPoolId, (PARTIAL_POOL)), "C09 remove pool");
+        uint256 before0 = SLP0.totalUnbonded();
+        uint256 before1 = SLP1.totalUnbonded();
+        vm.prank(GUARDIAN);
+        SLP0.pause();
+        vm.prank(KEEPER);
+        vm.expectRevert(SlpPharosProxy.EnforcedPause.selector);
+        SLP0.unbond(PARTIAL_POOL, 1);
+        vm.prank(KEEPER);
+        vm.expectRevert(SlpPharosProxy.EnforcedPause.selector);
+        SLP0.batchUnbond(new bytes32[](0), new uint256[](0));
+        vm.prank(KEEPER);
+        SLP1.unbond(SLP1_POOL, 1);
+        assertEq(SLP0.totalUnbonded(), before0);
+        assertEq(SLP1.totalUnbonded(), before1 + 1);
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 0);
+        assertEq(_ids(SLP1, SLP1_POOL).length, 1);
+
+        _governSlp(abi.encodeCall(SLP0.unpause, ()), "C09 recover");
+        vm.prank(KEEPER);
+        SLP0.unbond(PARTIAL_POOL, 1);
+        assertFalse(SLP0.isPoolIdRegistered(PARTIAL_POOL));
+        assertEq(SLP0.totalUnbonded(), before0 + 1);
+        assertEq(SLP1.totalUnbonded(), before1 + 1);
+    }
+
+    function test_C09_UnreconciledPinRejectsMigration() public {
+        assertEq(block.number, 23_913_556);
+        assertGt(SLP0.totalRewardClaimed(), SLP0.totalRewardTransferred());
+        Batch memory batch = _upgradeBatch(GUARDIAN);
+        bytes32 id = _schedule(batch);
+        bytes32 state = _migrationState();
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAccounting.selector);
+        _execute(batch);
+        assertTrue(TIMELOCK.isOperationReady(id));
+        assertEq(_migrationState(), state);
+    }
+
+    function test_C09_GasSingle() public {
+        assertEq(block.number, 23_913_556);
+        _upgradeCandidate();
+        vm.prank(KEEPER);
+        SLP0.unbond(PARTIAL_POOL, 100 ether);
+        emit log_named_uint("C09 single partial gas", vm.lastCallGas().gasTotalUsed);
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 1);
+    }
+
+    function test_C09_GasEightDistinctPools() public {
+        assertEq(block.number, 23_913_556);
+        _upgradeCandidate();
+        (bytes32[] memory positions,,) = STAKING.getUserValidators(address(SLP0));
+        bytes32[] memory pools = new bytes32[](8);
+        uint256[] memory amounts = new uint256[](8);
+        for (uint256 i; i < pools.length; ++i) {
+            pools[i] = positions[i];
+            amounts[i] = 1 ether;
+        }
+        uint256 beforeUnbonded = SLP0.totalUnbonded();
+        vm.prank(KEEPER);
+        SLP0.batchUnbond(pools, amounts);
+        emit log_named_uint("C09 eight distinct pools gas", vm.lastCallGas().gasTotalUsed);
+        assertEq(SLP0.totalUnbonded(), beforeUnbonded + 8 ether);
+        for (uint256 i; i < pools.length; ++i) assertEq(_ids(SLP0, pools[i]).length, 1);
+    }
+
+    function test_C09_GasRepeatedPoolAndCapacity() public {
+        assertEq(block.number, 23_913_556);
+        _upgradeCandidate();
+        bytes32[] memory pools = new bytes32[](8);
+        uint256[] memory amounts = new uint256[](8);
+        for (uint256 i; i < pools.length; ++i) {
+            pools[i] = PARTIAL_POOL;
+            amounts[i] = 1 ether;
+        }
+        uint256 beforeUnbonded = SLP0.totalUnbonded();
+        for (uint256 i; i < 8; ++i) {
+            vm.prank(KEEPER);
+            SLP0.batchUnbond(pools, amounts);
+            if (i == 0) emit log_named_uint("C09 eight same-pool requests gas", vm.lastCallGas().gasTotalUsed);
+        }
+        _expectPartialRevert(1 ether, "Withdrawal queue is full");
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 64);
+        assertEq(SLP0.totalUnbonded(), beforeUnbonded + 64 ether);
+
+        _setNativeEpoch(2166);
+        _expectPartialRevert(1 ether, "Withdrawal queue is full");
+        uint256 cash = address(SLP0).balance;
+        bytes32 rewardState = _rewardState();
+        vm.prank(KEEPER);
+        SLP0.claim(PARTIAL_POOL);
+        emit log_named_uint("C09 claim 64 mature requests gas", vm.lastCallGas().gasTotalUsed);
+        assertEq(address(SLP0).balance - cash, 64 ether);
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 0);
+        _expectNoClaim(PARTIAL_POOL);
+        assertEq(_rewardState(), rewardState);
+    }
+
+    function _upgradeCandidate() private {
+        assertEq(address(STAKING).codehash, 0xa556a9adc47326095f40ba388c70d3533ac9f422f83fcebebc067c72df73aecf);
+        assertEq(STAKING.getImplAddress().codehash, 0x8f807b31ca48defccd344366937d21f3bd111dff67ac2d072367e4c5dc8e4d00);
+        if (block.number == 23_913_556) _reconcileLegacyRewards();
+        _assertRewardCountersReconciled();
+        Batch memory batch = _upgradeBatch(GUARDIAN);
+        bytes32 id = _schedule(batch);
+        _execute(batch);
+        assertTrue(TIMELOCK.isOperationDone(id));
+        _assertMigrated();
+    }
+
+    function _reconcileLegacyRewards() private {
+        // Use the deployed legacy calls and actual fork cash to satisfy C05's migration gate.
+        uint256 outstanding0 = SLP0.totalRewardClaimed() - SLP0.totalRewardTransferred();
+        uint256 outstanding1 = SLP1.totalRewardClaimed() - SLP1.totalRewardTransferred();
+        assertEq(outstanding0, 78_273_880_984_036_066_137);
+        assertEq(outstanding1, 225_987_188_096_894_792_365);
+        vm.prank(KEEPER);
+        SLP0.transferToRewardsVault(outstanding0);
+        vm.prank(KEEPER);
+        SLP1.transferToRewardsVault(outstanding1);
+
+        ISlpOracleForkView oracle = ISlpOracleForkView(VAULT.getVTokenOracle());
+        uint256 readyAt = oracle.lastUpdateAt(VAULT.getWPROS()) + oracle.updateInterval();
+        if (block.timestamp < readyAt) vm.warp(readyAt);
+        vm.prank(KEEPER);
+        VAULT.notifyOracle();
+        assertEq(address(VAULT).balance, 0);
+    }
+
+    function _assertRewardCountersReconciled() private view {
+        assertEq(SLP0.totalRewardClaimed(), SLP0.totalRewardTransferred());
+        assertEq(SLP1.totalRewardClaimed(), SLP1.totalRewardTransferred());
+    }
+
+    function _governSlp(bytes memory data, string memory purpose) private {
+        Batch memory batch = Batch(new address[](1), new uint256[](1), new bytes[](1), keccak256(bytes(purpose)));
+        batch.targets[0] = address(SLP0);
+        batch.calls[0] = data;
+        bytes32 id = _schedule(batch);
+        _execute(batch);
+        assertTrue(TIMELOCK.isOperationDone(id));
+    }
+
+    function _setNativeEpoch(uint256 epoch) private {
+        // Controlled fork simulation. No validator transition or node-side settlement runs.
+        stdstore.target(address(STAKING)).sig(V5.currentEpoch.selector).checked_write(epoch);
+        assertEq(V5.currentEpoch(), epoch);
+    }
+
+    function _ids(SlpPharosProxy slp, bytes32 pool) private view returns (uint256[] memory) {
+        return V5.getActiveWithdrawalRequestIdsV5(pool, address(slp));
+    }
+
+    function _expectPartialRevert(uint256 amount, string memory reason) private {
+        vm.prank(KEEPER);
+        vm.expectRevert(bytes(reason));
+        SLP0.unbond(PARTIAL_POOL, amount);
+    }
+
+    function _expectNoClaim(bytes32 pool) private {
+        vm.prank(KEEPER);
+        vm.expectRevert(bytes("No withdrawable stake"));
+        SLP0.claim(pool);
+    }
+
+    function _rewardState() private view returns (bytes32) {
+        return keccak256(abi.encode(
+            SLP0.totalRewardClaimed(), SLP0.totalRewardTransferred(),
+            SLP1.totalRewardClaimed(), SLP1.totalRewardTransferred(), VAULT.pendingReportableRewards(),
+            ISlpOracleForkView(VAULT.getVTokenOracle()).lastUpdateAt(VAULT.getWPROS())
+        ));
     }
 
     function _assertMigrated() private view {

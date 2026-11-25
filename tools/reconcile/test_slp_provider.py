@@ -9,7 +9,7 @@ from tools.lib import abi
 from tools.lib.keccak import keccak256
 from tools.release.provenance import evm
 from .attestation import authenticate, SNAPSHOT
-from .slp_provider import LocalProvider, DEFAULT_MODULE
+from .slp_provider import LocalProvider, DEFAULT_MODULE, NATIVE_STAKING_INTERFACE
 from .storage import EvidenceError
 
 
@@ -72,33 +72,36 @@ class LocalProviderTests(unittest.TestCase):
 
     def test_missing_manifest(self): self.tamper('deployments/PROVENANCE.json',remove=True)
     def test_tampered_manifest(self): self.tamper('deployments/PROVENANCE.json')
-    def test_modified_shared_source(self): self.tamper('contracts/interfaces/pharos/IStaking.sol')
+    def test_modified_shared_source(self): self.tamper('contracts/interfaces/pharos/IOracle.sol')
 
-    def test_modified_deployed_implementation_source(self):
+    def test_modified_deployed_sources(self):
         target = self.provider.reference['contracts']['SlpPharosProxy']
 
-        def change(raw):
-            value = json.loads(raw)
-            value['sources'][target['source']]['content'] += '\n// changed'
-            return json.dumps(value).encode()
+        for virtual in (target['source'], NATIVE_STAKING_INTERFACE):
+            def change(raw):
+                value = json.loads(raw)
+                value['sources'][virtual]['content'] += '\n// changed'
+                return json.dumps(value).encode()
 
-        self.tamper(target['inputRecord'], change)
+            with self.subTest(virtual=virtual):
+                self.tamper(target['inputRecord'], change)
 
-    def test_historical_origin_does_not_read_active_implementation(self):
+    def test_historical_origin_does_not_read_active_sources(self):
         target = self.provider.reference['contracts']['SlpPharosProxy']
-        virtual = target['source']
-        origin = self.provider.deps['sources'][virtual]['origin']
+        active = (target['source'], NATIVE_STAKING_INTERFACE)
         std = json.loads(self.provider.read(target['inputRecord']))
         original_read = LocalProvider.read
 
         def read_history(provider, path):
-            self.assertNotEqual(path, virtual)
+            self.assertNotIn(path, active)
             return original_read(provider, path)
 
         with patch.object(LocalProvider, 'read', read_history):
             provider = LocalProvider()
-            self.assertEqual(provider.origin_bytes(origin['commit'], origin['path']),
-                             std['sources'][virtual]['content'].encode())
+            for virtual in active:
+                origin = provider.deps['sources'][virtual]['origin']
+                self.assertEqual(provider.origin_bytes(origin['commit'], origin['path']),
+                                 std['sources'][virtual]['content'].encode())
 
     def test_reference_drift(self): self.tamper('build-reference.json')
     def test_deployment_abi_substitution(self):

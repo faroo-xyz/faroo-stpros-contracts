@@ -34,10 +34,12 @@ def build_candidate(solc):
     historical_sha = deployed.sha(deployed.read('build-reference.json'))
     deployed.require(manifest['schema'] == 'faroo-slp-v2-candidate-v1'
                      and manifest['historicalReferenceSha256'] == historical_sha
+                     and set(manifest) == {'schema', 'historicalReferenceSha256', 'sources', 'nativeStakingInterfaceSha256'}
                      and set(manifest['sources']) == set(deployed.NAMES), 'invalid candidate manifest')
 
     targets = reference['contracts']
     source_hashes = {targets[name]['source']: manifest['sources'][name] for name in deployed.NAMES}
+    source_hashes[deployed.NATIVE_STAKING_INTERFACE] = manifest['nativeStakingInterfaceSha256']
     deps, _ = deployed.configuration(reference, source_hashes=source_hashes)
     solc = deployed.compiler_identity(solc, reference)
 

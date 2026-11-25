@@ -21,6 +21,7 @@ import common  # noqa: E402
 from keccak import erc7201_slot, keccak256  # noqa: E402
 
 NAMES = ('SlpPharosProxy', 'SlpPharosRewardsVault')
+NATIVE_STAKING_INTERFACE = 'contracts/interfaces/pharos/IStaking.sol'
 
 
 def require(condition, message):
@@ -94,8 +95,9 @@ def configuration(reference, *, source_hashes=None):
     deps = read_json('DEPENDENCIES.json')
     require(deps.get('schema') == 'faroo-slp-dependencies-v1', 'unknown dependency manifest')
     source_hashes = source_hashes or {}
-    require(source_hashes.keys() <= {target['source'] for target in reference['contracts'].values()},
-            'candidate hashes may override only implementation sources')
+    candidate_sources = {target['source'] for target in reference['contracts'].values()} | {NATIVE_STAKING_INTERFACE}
+    require(source_hashes.keys() <= candidate_sources,
+            'candidate hashes may override only implementations and IStaking')
     expected = set()
     for virtual, entry in deps['sources'].items():
         path = entry['path']

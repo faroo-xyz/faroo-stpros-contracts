@@ -61,6 +61,18 @@ interface IPauseControl {
     function unpause() external;
 }
 
+// Candidate-only extension. The historical tests keep their original native mock.
+contract PartialStakingMock is MockStaking {
+    mapping(address => mapping(bytes32 => uint256)) public requested;
+
+    function undelegatePartial(bytes32 poolId, uint256 amount) external returns (uint256, uint256) {
+        require(amount != 0, "mock zero partial request");
+        lastPoolId = poolId;
+        requested[msg.sender][poolId] += amount;
+        return (amount + undelegateAmount, undelegateUnlockEpoch);
+    }
+}
+
 contract SlpRewardProvenanceTest is Test {
     error MockFailure();
 
@@ -77,7 +89,7 @@ contract SlpRewardProvenanceTest is Test {
     SlpPharosProxy private slp0;
     SlpPharosProxy private slp1;
     SlpPharosRewardsVault private vault;
-    MockStaking private staking;
+    PartialStakingMock private staking;
     MockOracle private oracle;
     address private owner;
     address private distributor;
@@ -88,8 +100,8 @@ contract SlpRewardProvenanceTest is Test {
         distributor = makeAddr("distributor");
         wpros = makeAddr("WPROS");
         oracle = new MockOracle();
-        vm.etch(STAKING, address(new MockStaking()).code);
-        staking = MockStaking(payable(STAKING));
+        vm.etch(STAKING, address(new PartialStakingMock()).code);
+        staking = PartialStakingMock(payable(STAKING));
 
         address[] memory operators = new address[](1);
         operators[0] = address(this);
@@ -329,6 +341,99 @@ contract SlpRewardProvenanceTest is Test {
         assertEq(slp0.totalRewardTransferred(), 0);
         assertEq(_lastClaimBlock(slp0), lastClaim);
         assertEq(vault.pendingReportableRewards(), 0);
+    }
+
+    function test_C09_PartialExitsUseNativeReturnsAndPreserveRewardAccounting() public {
+        _removePool(POOL0);
+        vm.prank(owner);
+        slp1.unregisterPoolId(POOL1);
+        staking.setUndelegateResult(3, 99);
+        vm.expectEmit(true, true, true, true, address(slp0));
+        emit SlpPharosProxy.Unbonded(address(this), POOL0, 13, 99);
+        slp0.unbond(POOL0, 10);
+        assertEq(slp1.totalUnbonded(), 0);
+
+        vm.expectEmit(true, true, true, true, address(slp1));
+        emit SlpPharosProxy.Unbonded(address(this), POOL0, 23, 99);
+        vm.expectEmit(true, true, true, true, address(slp1));
+        emit SlpPharosProxy.Unbonded(address(this), POOL1, 33, 99);
+        slp1.batchUnbond(_pools(), _amounts(20, 30));
+        assertEq(slp0.totalUnbonded(), 13);
+        assertEq(slp1.totalUnbonded(), 56);
+        assertEq(staking.requested(address(slp0), POOL0), 10);
+        assertEq(staking.requested(address(slp1), POOL0), 20);
+        assertEq(staking.requested(address(slp1), POOL1), 30);
+        assertFalse(slp0.isPoolIdRegistered(POOL0));
+        assertFalse(slp1.isPoolIdRegistered(POOL1));
+
+        vm.deal(STAKING, 69);
+        staking.setClaimStakeAmount(13);
+        slp0.claim(POOL0);
+        staking.setClaimStakeAmount(28);
+        slp1.batchClaim(_pools());
+        assertEq(address(slp0).balance, 13);
+        assertEq(address(slp1).balance, 56);
+        assertEq(slp0.totalRewardClaimed() + slp1.totalRewardClaimed(), 0);
+        assertEq(slp0.totalRewardTransferred() + slp1.totalRewardTransferred(), 0);
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAmount.selector);
+        slp0.transferToRewardsVault(1);
+        vm.expectRevert(SlpPharosProxy.InvalidRewardAmount.selector);
+        slp1.transferToRewardsVault(1);
+        assertEq(vault.pendingReportableRewards(), 0);
+        assertEq(oracle.updateCallCount(), 0);
+    }
+
+    function test_C09_PartialExitsRequireKeeperAndUnpausedProxy() public {
+        SlpPharosProxy[2] memory proxies = [slp0, slp1];
+        bytes memory denied = _denied(owner, slp0.WHITELIST_ROLE());
+        for (uint256 i; i < proxies.length; ++i) {
+            SlpPharosProxy slp = proxies[i];
+            vm.prank(owner);
+            vm.expectRevert(denied);
+            slp.unbond(POOL0, 1);
+            vm.prank(owner);
+            vm.expectRevert(denied);
+            slp.batchUnbond(_pools(), _amounts(1, 2));
+
+            vm.prank(owner);
+            slp.pause();
+            vm.expectRevert(SlpPharosProxy.EnforcedPause.selector);
+            slp.unbond(POOL0, 1);
+            vm.expectRevert(SlpPharosProxy.EnforcedPause.selector);
+            slp.batchUnbond(_pools(), _amounts(1, 2));
+            vm.expectRevert(SlpPharosProxy.EnforcedPause.selector);
+            slp.batchUnbond(new bytes32[](0), new uint256[](0));
+            assertEq(slp.totalUnbonded(), 0);
+            assertEq(staking.requested(address(slp), POOL0), 0);
+        }
+    }
+
+    function test_C09_PartialBatchLengthOrderAndRollback() public {
+        vm.expectRevert(SlpPharosProxy.MismatchLength.selector);
+        slp0.batchUnbond(_pools(), new uint256[](0));
+        vm.expectRevert(SlpPharosProxy.MismatchLength.selector);
+        slp0.batchUnbond(new bytes32[](0), _amounts(1, 2));
+
+        vm.recordLogs();
+        slp0.batchUnbond(new bytes32[](0), new uint256[](0));
+        assertEq(vm.getRecordedLogs().length, 0);
+        assertEq(slp0.totalUnbonded(), 0);
+
+        bytes32[] memory pools = _pools();
+        pools[1] = POOL0;
+        staking.setUndelegateResult(2, 7);
+        vm.expectEmit(true, true, true, true, address(slp0));
+        emit SlpPharosProxy.Unbonded(address(this), POOL0, 7, 7);
+        vm.expectEmit(true, true, true, true, address(slp0));
+        emit SlpPharosProxy.Unbonded(address(this), POOL0, 10, 7);
+        slp0.batchUnbond(pools, _amounts(5, 8));
+        assertEq(staking.requested(address(slp0), POOL0), 13);
+        assertEq(slp0.totalUnbonded(), 17);
+
+        vm.expectRevert(bytes("mock zero partial request"));
+        slp0.batchUnbond(pools, _amounts(2, 0));
+        assertEq(staking.requested(address(slp0), POOL0), 13);
+        assertEq(slp0.totalUnbonded(), 17);
     }
 
     function test_ProxyAccountingIsIndependentAndBothSourcesCanFundVault() public {
@@ -886,7 +991,7 @@ contract SlpRewardProvenanceTest is Test {
         }
         bytes32[] memory noPools = new bytes32[](0);
         _assertPausedCall(address(slp0), abi.encodeCall(slp0.batchBond, (noPools, new uint256[](0))));
-        _assertPausedCall(address(slp0), abi.encodeCall(slp0.batchUnbond, (noPools)));
+        _assertPausedCall(address(slp0), abi.encodeWithSignature("batchUnbond(bytes32[])", noPools));
         _assertPausedCall(address(slp0), abi.encodeCall(slp0.batchClaim, (noPools)));
         _assertPausedCall(address(slp0), abi.encodeCall(slp0.batchClaimReward, (noPools)));
         _assertPausedCall(address(slp0), abi.encodeCall(slp0.batchSettleReward, (noPools)));
@@ -1044,8 +1149,8 @@ contract SlpRewardProvenanceTest is Test {
         calls = new bytes[](12);
         calls[0] = abi.encodeCall(SlpPharosProxy.bond, (POOL0, 1 ether));
         calls[1] = abi.encodeCall(SlpPharosProxy.batchBond, (pools, _amounts(1 ether, 1 ether)));
-        calls[2] = abi.encodeCall(SlpPharosProxy.unbond, (POOL0));
-        calls[3] = abi.encodeCall(SlpPharosProxy.batchUnbond, (pools));
+        calls[2] = abi.encodeWithSignature("unbond(bytes32)", POOL0);
+        calls[3] = abi.encodeWithSignature("batchUnbond(bytes32[])", pools);
         calls[4] = abi.encodeCall(SlpPharosProxy.claim, (POOL0));
         calls[5] = abi.encodeCall(SlpPharosProxy.batchClaim, (pools));
         calls[6] = abi.encodeCall(SlpPharosProxy.settleReward, (POOL0));
