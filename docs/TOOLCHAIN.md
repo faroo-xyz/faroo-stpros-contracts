@@ -38,6 +38,14 @@ Solidity 0.8.28 (`7893614a`), Cancun, optimizer 200, non-IR, literal-content IPF
 metadata are frozen. The exact compiler binary SHA-256 is checked before execution.
 The current pin is platform-specific; other binaries need independent review.
 
+The core and SLP build references pin the same reviewed
+`0.8.28+commit.7893614a.Darwin.appleclang` executable by SHA-256. Source pragmas constrain
+compiler compatibility. `BridgeVault.sol` and `VToken.sol` declare `^0.8.24` and both import
+`IWPROS.sol`, which requires `^0.8.28`. The SLP implementations declare exact `0.8.28`. Each
+profile fixes its own source inputs and settings, so reproducing either build requires no pragma
+unification. The historical compiler inputs retain the original source bytes.
+[Core build reference](../tools/ci/r4-reference.json) · [SLP build reference](../slp/build-reference.json)
+
 `lib/DEPENDENCIES.json` binds OpenZeppelin 5.6.1 and forge-std 1.9.4 source bytes
 and original licenses. Only the required Solidity import closure is vendored.
 Effective compiler source names remain `project/contracts/...` and
@@ -57,7 +65,7 @@ never inputs. No Node or package-manager installation is required.
 
 The active SLP sources live under `slp/contracts/`. The exporter materializes deployed
 SLP sources from Git baseline `54b3f701fcad9a240f88919d6f1b9485a94fd65d` inside the
-isolated export. The OZ 5.3.0 production closure is separate from root OZ 5.6.1.
+isolated export. SLP uses the OZ 5.3.0 production closure with the Paris EVM target.
 The two stale root copies were removed by a verified Batch 1 deletion manifest.
 The frozen core inventory and all 13 artifact references remain unchanged.
 
@@ -80,6 +88,15 @@ to Foundry and are separate from canonical release compilation. Passing these te
 artifact correspondence, not mainnet E2E behavior or external audit approval.
 Fixed historical reconciliation retains its original block/hash and confidence
 limitations. Current routing/roles and the Batch 3 campaign require separate evidence.
+
+## Storage namespace checks
+
+The core artifact gate compares derived ERC-7201 namespace roots and matching constants with
+the frozen reference. The SLP builder also compares roots with declared constants and checks
+namespace member layouts using compiled storage probes. Retaining verified literals preserves
+the slot addresses and historical compiler inputs. A matching derivation establishes the slot
+address. Runtime bytes, including metadata, are checked separately. An equal slot value alone
+does not establish bytecode equality or execution cost.
 
 ## Commands
 
