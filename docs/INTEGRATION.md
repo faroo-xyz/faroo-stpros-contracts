@@ -157,11 +157,21 @@ stays behind the first until at least day 3, even if liquidity covers both. Thes
 | View | Returns |
 |---|---|
 | `getWithdrawals(owner)` | Outstanding records in order: `(queued, pending, createdAt, unbondingPeriod, receiver)[]`. `receiver` is zero for unbound records |
-| `canWithdrawalAmount(owner)` / `canWithdrawalAmount(owner, maxRecords)` | `(claimableNow, fullyClaimableRecords, partialAmount)`. Fully claimable records form a prefix of the owner's queue, followed by at most one partially claimable record |
+| `canWithdrawalAmount(owner)` / `canWithdrawalAmount(owner, maxRecords)` | Three unnamed `uint256` values in the order below |
 | `withdrawalHead(owner)`, `withdrawalTail(owner)` | Index range of outstanding records: head inclusive, tail exclusive |
 | `getTotalBalance()` | `BridgeVault.getBalance(WPROS) + completedWithdrawal`, the liquidity frontier |
 | `queuedWithdrawal()`, `completedWithdrawal()` | Cumulative requested and cumulative paid amounts; the outstanding total is the difference |
 | `unbondingPeriod()`, `maxWithdrawCount()` | Settings applied to **new** requests |
+
+Both overloads use the same return order. The names below are documentation labels.
+
+1. `totalAvailableAmount` is the total previewed as claimable in asset base units, including any partial amount.
+2. `fullyConsumedCount` counts the fully covered records from the queue head. A partially covered record is excluded.
+3. `partialConsumedAmount` is the amount covered from the next partially funded record, in asset base units. It is
+   zero if the preview reaches no partially funded record.
+
+The single-argument overload calls the two-argument overload with `maxRecords = 0`. A positive `maxRecords` caps the
+number of records examined from the queue head. Zero adds no record limit.
 
 **Outstanding and previewed amounts.** Sum `pending` over `getWithdrawals(owner)` for the outstanding amount at that
 block. The first `canWithdrawalAmount` result is an advisory payout estimate. It reserves no liquidity and does not
