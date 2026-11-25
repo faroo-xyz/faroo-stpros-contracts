@@ -101,6 +101,12 @@ the user pays.
 | Accepted yield report `Δ` (`update`) | `T += Δ` | `V += c` (commission shares) |
 | Governance compare-and-set correction (`setTokenAmount`) | `T = newT` if `T == expectedOldT` | unchanged |
 
+**vToken authorization.** `initializePool`, `onMint` and `onRedeem` require the caller to be registered and to
+match `tokenToVToken[token]`. Ownership alone grants no access to these accounting paths. Oracle checks the caller's
+`asset()` separately and raises `InvalidVTokenAsset` if it differs from `token`. For these paths,
+`NotVToken(address)` identifies the rejected caller. In `migrateFromV3`, that error identifies the configured
+vToken that failed the registration check.
+
 **Yield reports.** Only the configured reporter (`Oracle.slp()`) can call `update(WPROS, Δ)`. A report is accepted only
 when all of these hold:
 
@@ -128,7 +134,8 @@ or in the BridgeVault.
 
 ### BridgeVault
 
-`BridgeVault` (`contracts/BridgeVault.sol`) holds the liquidity that pays redemption claims.
+`BridgeVault` (`contracts/BridgeVault.sol`) holds liquidity for redemption claims. Principal returns and redemption
+payouts are routed within Pharos and require no cross-chain bridge. See the [principal flow](SLP-STAKING.md#principal-flow).
 
 - With `weth()` set to WPROS, redemption liquidity is measured in **native PROS**.
   `getBalance(WPROS)` returns `address(this).balance`.
@@ -136,8 +143,12 @@ or in the BridgeVault.
   existing operational procedure monitors BridgeVault's WPROS balance and calls the permissionless `unwrapWrapped()`
   when needed.
 - It accepts native PROS from any sender (`receive()`); the keeper sends liquidity through the SlpDistributor.
-- Only a registered vToken (StPROS) can pay out, and only its own asset, through `withdrawToken` or
-  `withdrawTokenWrapped`. Both are blocked while BridgeVault is paused.
+- Only a registered vToken can call `withdrawToken` or `withdrawTokenWrapped`. Both are blocked while BridgeVault
+  is paused. `withdrawToken` requires `token` to match the caller's `asset()`. Registration rejects a zero asset
+  address, excluding the `address(0)` native sentinel as a registered asset. `withdrawTokenWrapped` requires the
+  caller's asset to match `weth`. StPROS passes WPROS for the native-preferred claim. When it matches the configured
+  `weth`, BridgeVault tries native PROS first.
+  See [claim functions](INTEGRATION.md#claim-functions).
 - `emergencyWithdraw` is owner-only (the Timelock).
 
 #### Wrapped-native registration

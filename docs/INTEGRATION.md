@@ -125,8 +125,9 @@ stays behind the first until at least day 3, even if liquidity covers both. Thes
 
 - `owner` holds the record and is the only account that can claim it (claims use `msg.sender`'s queue). If the caller
   is not `owner`, the caller needs a stPROS allowance from `owner`.
-- If `receiver == owner`, the record has no fixed receiver. The claim pays `msg.sender`, or the receiver passed to
-  `withdrawComplete(receiver, …)`. If `receiver != owner`, the record is bound to `receiver` for good.
+- Legacy records with a zero stored receiver are unbound. New requests with `receiver == owner` also store a zero
+  receiver. Requests with a nonzero stored receiver are bound to it. Unbound records use the `claimReceiver` selected by the
+  [claim overload](#claim-functions).
 - Each owner can have at most `maxWithdrawCount` outstanding records. Another request reverts with
   `ExceedMaxWithdrawCount(uint256)`.
 - Requests revert while StPROS or the Oracle is paused.
