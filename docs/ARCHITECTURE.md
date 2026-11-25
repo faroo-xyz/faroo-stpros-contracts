@@ -276,11 +276,13 @@ sequenceDiagram
   downward correction lowers the exchange rate for remaining shareholders and leaves existing queued liabilities intact.
 - **Waiting period.** The `unbondingPeriod` stored at request time determines when the record can become eligible for
   a claim, subject to liquidity. A later change of the global setting does not affect existing records.
-- **Global FIFO.** Each record stores `queued`, the cumulative requested amount before it. Let `available` =
-  `BridgeVault.getBalance(WPROS) + completedWithdrawal`, as returned by `getTotalBalance()`. A matured record can be paid
-  `min(available − queued, pending)`. Earlier requests are therefore served first, across all users.
-- **Per-owner order.** A claim walks the caller's own records in order and stops at the first record that is not yet
-  matured or not yet funded. A record can be paid in part.
+- **Global liquidity frontier.** Each record starts with `queued` equal to the cumulative amount requested across all
+  owners before it. `getTotalBalance()` returns the frontier `F = BridgeVault.getBalance(WPROS) + completedWithdrawal`.
+  A mature record reached by the queue walk has a calculated release of `min(F − queued, pending)` when `F > queued`.
+  A later mature, funded request can pay before an earlier request from another owner if that owner has yet to claim.
+- **Per-owner FIFO.** A claim and `canWithdrawalAmount` both start at the owner's queue head. See the
+  [redemption lifecycle](INTEGRATION.md#lifecycle) for the queue walk and
+  [BridgeVault custody recovery](RECOVERY.md#bridgevault-custody-recovery-and-fifo-resumption) for payout limits.
 - **Receiver.** A request whose receiver equals the owner stores no receiver, and the claim pays the claimer or the
   receiver passed to `withdrawComplete(receiver)`. A request with a different receiver is bound to it.
 - **Outstanding records** per owner are capped by `maxWithdrawCount`.
@@ -342,7 +344,7 @@ redemption requests and claims.
 | Topic | Behaviour |
 |---|---|
 | Value of a share | `T / V`, changed only by accepted yield reports and governance corrections. Deposits and redemptions keep it constant up to rounding |
-| Redemption timing | Not guaranteed. It needs the record's waiting period **and** BridgeVault liquidity above the record's queue position |
+| Redemption timing | Depends on the stored waiting period, the owner's FIFO queue and BridgeVault liquidity |
 | Liquidity | The Oracle accounts for PROS that may be staked. Redemption liquidity depends on the keeper and on Pharos unbonding |
 | Pauses | A StPROS or Oracle pause stops deposits and new requests. A BridgeVault pause stops claim payouts. Unpause is Timelock-only |
 | Upgrades | Every core implementation and the vault beacon can be upgraded only by the Timelock |
