@@ -67,6 +67,11 @@ asset is WPROS.
 - **Deposits.** `deposit` / `mint` pull WPROS, mint shares, call `Oracle.onMint`, unwrap the WPROS and send native PROS
   to `slp()`, the SlpDistributor. `depositWithPROS()` does the same from `msg.value` and mints to `msg.sender`.
   StPROS keeps no deposit balance.
+- **Native receipt.** The base `VToken.receive()` is intentionally empty and virtual so it can accept PROS from asset
+  unwrapping. The surrounding deposit flow accounts for deposits and mints shares. The `StPROS.receive()` override
+  accepts ordinary native transfers only from its configured asset contract and rejects other senders. It limits
+  execution to the sender check and emits no event to fit WPROS's 2,300-gas withdrawal stipend. Forced credits can
+  still increase the native balance. Users deposit through the [deposit entry points](INTEGRATION.md#deposits).
 - **Conversions.** `convertToShares` / `convertToAssets`, all `preview*` functions and `totalAssets()` are computed by
   the Oracle from its pool `T` / `V`, not from a token balance.
 - **Redemption requests.** ERC-4626 `withdraw` / `redeem` burn the owner's shares, call `Oracle.onRedeem` and append a
@@ -142,7 +147,9 @@ payouts are routed within Pharos and require no cross-chain bridge. See the [pri
 - WPROS held directly by BridgeVault is excluded from available redemption liquidity until it is unwrapped. The
   existing operational procedure monitors BridgeVault's WPROS balance and calls the permissionless `unwrapWrapped()`
   when needed.
-- It accepts native PROS from any sender (`receive()`); the keeper sends liquidity through the SlpDistributor.
+- Its intentionally empty payable `receive()` accepts native PROS from any sender, including funding through
+  SlpDistributor and WPROS unwrapping. It keeps no separate deposit ledger, emits no event, and performs no
+  share minting or Oracle yield reporting. Redemption payouts require separate claim calls.
 - Only a registered vToken can call `withdrawToken` or `withdrawTokenWrapped`. Both are blocked while BridgeVault
   is paused. `withdrawToken` requires `token` to match the caller's `asset()`. Registration rejects a zero asset
   address, excluding the `address(0)` native sentinel as a registered asset. `withdrawTokenWrapped` requires the
