@@ -111,13 +111,13 @@ when all of these hold:
 The per-report formula and the assumptions behind the compounded growth bound are in
 [Oracle and yield reporting](PARAMETERS.md#oracle-and-yield-reporting).
 
-**Commission.** With rate `r` = `commissionRatePpm` / 1,000,000, the commission in PROS is `f = floor(Δ × r)`. It is
-paid as `c = floor(f × V / (T + Δ − f))` new shares, minted to `commissionAccount` through `StPROS.mintCommission`. After
-the report the Treasury's new shares are worth `f`, and all other holders share `Δ − f`. Deposits and redemption
-requests are not charged. Commission applies to whatever amount the Oracle accepts as a report: the Oracle cannot tell
-reward from other funds, so non-reward funds reported by mistake are charged as well
-([SLP-STAKING.md](SLP-STAKING.md#known-risk-principal-reported-as-yield)). Values:
-[PARAMETERS.md](PARAMETERS.md#oracle-and-yield-reporting).
+**Commission.** With rate `r` = `commissionRatePpm` / 1,000,000, the fee in PROS is `f = floor(Δ × r)`. The Oracle
+mints `c = floor(f × V / (T + Δ − f))` shares to `commissionAccount` through `StPROS.mintCommission` when `c > 0`.
+Both floors operate on integer base units. At the post-report rate, the new commission shares represent up to
+`f` PROS. Deposits and redemption requests are not charged. A report can incur commission even if it includes
+non-reward funds because the Oracle does not distinguish their source.
+See [reward provenance](SLP-STAKING.md#known-risk-principal-reported-as-yield) and
+[commission parameters](PARAMETERS.md#oracle-and-yield-reporting).
 
 `canUpdate(token, amount)` previews these checks. It is advisory: a report it accepts can still revert, for example when
 commission minting fails while StPROS is paused.
@@ -306,13 +306,36 @@ sequenceDiagram
     Op->>RV: notifyOracle()
     RV->>OR: update(WPROS, balance)
     OR->>OR: checks: interval, APR allowance, absolute cap
-    OR->>ST: mintCommission(treasury, c)
     OR->>OR: T += Δ, V += c
+    opt c > 0
+        OR->>ST: mintCommission(commissionAccount, c)
+    end
     RV->>SP: send balance (re-staked by operations)
 ```
 
-After a report, every share is worth more PROS. Reported PROS is sent back to the SlpPharosProxy and stays in the
-protocol. The value is paid out only when holders redeem.
+Native staking rewards accrue outside the Oracle's pool accounting. Accrual alone leaves the stPROS exchange rate
+unchanged. The Oracle adds rewards to `T` when it accepts a report, so reported rewards can raise the rate in discrete
+steps. All shares outstanding immediately before a report participate in the same rate change, subject to dilution
+from commission shares. Depositors who enter before a report can share in rewards accrued before their deposits.
+Shares burned by an earlier redemption request are already out of `V` and do not participate in the subsequent report.
+
+This is the intended design. It uses a shared exchange rate without individual holding-period reward balances or a
+time-weighted distribution guarantee. It retains the existing model without deposit fees, holding-period restrictions
+on reward participation or streaming reward accounting.
+
+**Illustrative report.** With `T = 1,000 PROS`, `V = 1,000 stPROS`, `Δ = 5 PROS` and a 10% commission rate, the
+commission formula mints `c = 0.497760079641612742 stPROS`. The rate moves from `RateBefore = T / V = 1` to
+`RateAfter = (T + Δ) / (V + c) ≈ 1.0045` PROS per stPROS. Converting one stPROS to assets with integer rounding
+down gives 1.0045 PROS after the report. The full `Δ` increases pool assets, while existing shares gain according
+to the rate after commission dilution. At full commission, an accepted report can leave the rate unchanged.
+
+Smaller, more frequent reports generally reduce the unreported rewards that a last-minute deposit can share in.
+`updateInterval` is the earliest permitted spacing between reports. The actual timing depends on the reporter and
+on whether a report meets the acceptance checks. At Pharos Mainnet block 23,285,512, the minimum was 12,600 seconds
+(3.5 hours). A deposit just before a report can still share in that batch. Monitoring can flag unusual deposits.
+
+Reported PROS is sent back to the SlpPharosProxy and stays in the protocol. Holders realize that value through
+redemption requests and claims.
 
 ## Properties and limits
 

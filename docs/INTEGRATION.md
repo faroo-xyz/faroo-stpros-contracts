@@ -322,7 +322,7 @@ receiving a payout through `withdrawCompleteToPROS` should handle both assets de
 | StPROS | `CommissionMinted(caller, account, shares)` | Yield report with commission | `caller` is the Oracle |
 | StPROS | `UnbondingPeriodChanged`, `MaxWithdrawCountChanged`, `SlpChanged`, `BridgeVaultChanged` | Governance | Apply to new requests only |
 | Oracle | `TokenAmountUpdated(token, addedAmount, newTokenAmount)` | Accepted yield report | Rate change: refresh conversions |
-| Oracle | `CommissionMinted(token, vToken, account, tokenAmount, vTokenAmount)` | Same report | PROS value and shares of the commission |
+| Oracle | `CommissionMinted(token, vToken, account, tokenAmount, vTokenAmount)` | Same report | Fee calculated in PROS and actual number of commission shares minted |
 | Oracle | `PoolUpdated(token, tokenAmount, vTokenAmount, isMint)` | Every deposit and request | New `T`, `V` |
 | Oracle | `SetTokenAmount(token, tokenAmount, vTokenAmount)` | Governance correction of `T` | Rate change, up or down |
 | Oracle | `UpdateLimitsChanged`, `MaxAprPpmChanged`, `CommissionConfigChanged`, `SlpChanged` | Governance | Report limits, commission, reporter |
@@ -341,11 +341,11 @@ receiving a payout through `withdrawCompleteToPROS` should handle both assets de
 - **Pricing.** The rate depends on yield reports from one reporter, within on-chain limits. Governance can correct
   `T` downwards (`Oracle.setTokenAmount`).
   See [how corrections affect outstanding requests and remaining shares](ARCHITECTURE.md#redemption-request-and-claim).
-- **Commission.** Commission is minted on every amount the Oracle accepts as a report. Non-reward funds reported by
-  mistake raise the rate and are charged commission too; this is guarded operationally, not by the contracts
-  ([SLP-STAKING.md](SLP-STAKING.md#known-risk-principal-reported-as-yield)).
-- **Yield timing.** Yield accrues off-chain and is credited only when reported. A deposit made just before a report
-  shares in it; a redemption request made just before a report does not.
+- **Commission.** Commission is calculated on any amount the Oracle accepts as a report, including misclassified
+  non-reward funds. Shares are minted only when the calculation rounds to a positive number of shares.
+  See [reward provenance](SLP-STAKING.md#known-risk-principal-reported-as-yield).
+- **Yield timing.** Native staking rewards enter the pool accounting when reported.
+  See [which shares participate in a report](ARCHITECTURE.md#yield-report-and-commission).
 - **Liquidity.** Redemptions depend on operational funding of the BridgeVault. The contracts guarantee order, not
   timing.
 - **Governance.** The Timelock can upgrade every core contract, change parameters and move BridgeVault custody
