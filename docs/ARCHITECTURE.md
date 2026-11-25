@@ -106,7 +106,10 @@ when all of these hold:
 
 1. the Oracle is not paused, `0 < Δ ≤ maxUpdateAmount` and the pool has shares;
 2. at least `updateInterval` seconds have passed since `lastUpdateAt(WPROS)`;
-3. `Δ ≤ T × maxAprPpm × min(elapsed, 7 days) / (365 days × 1,000,000)`.
+3. `Δ` is within the APR allowance calculated from the current `T` and elapsed time.
+
+The per-report formula and the assumptions behind the compounded growth bound are in
+[Oracle and yield reporting](PARAMETERS.md#oracle-and-yield-reporting).
 
 **Commission.** With rate `r` = `commissionRatePpm` / 1,000,000, the commission in PROS is `f = floor(Δ × r)`. It is
 paid as `c = floor(f × V / (T + Δ − f))` new shares, minted to `commissionAccount` through `StPROS.mintCommission`. After

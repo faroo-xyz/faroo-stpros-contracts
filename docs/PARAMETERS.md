@@ -34,9 +34,15 @@ Oracle `0x051713fd66845a13bf23baca008c5c22c27ccb58`.
 | Last report time | 1,792,565,616 (2026-10-21 06:53:36 UTC) | Unix seconds | `lastUpdateAt(WPROS)` | Each accepted report | Set by the V4 migration. No yield report had been accepted since, as of block 20,815,667 |
 | Paused | no | — | `paused()` | Guardian or Timelock: `pause()`; Timelock only: `unpause()` | |
 
-**How much one report can add.** A report of `Δ` PROS is accepted only if
-`Δ ≤ min(maxUpdateAmount, T × maxAprPpm × min(elapsed, 7 days) / (365 days × 10^6))`, with
-`elapsed ≥ updateInterval`. With `T` ≈ 974,849 PROS at block 20,815,667:
+**How much one report can add.** `maxAprPpm` is an annualized rate used to calculate the maximum amount of an
+individual reward report. It sets no promised user APR or strict annual APY ceiling. For a report of `Δ` PROS,
+the amount and timing checks require
+`Δ ≤ min(maxUpdateAmount, T × maxAprPpm × min(elapsed, 7 days) / (365 days × 1,000,000))` and
+`elapsed ≥ updateInterval`. The rate allowance rounds down to whole wei. The Oracle uses the current pool token
+amount `T`. Accepted reports increase `T`, so later allowances can compound. Deposits increase `T` and redemption
+requests decrease it, which also changes the allowance.
+
+With `T` ≈ 974,849 PROS at block 20,815,667:
 
 | Elapsed since last report | Allowance (≈) |
 |---|---|
@@ -47,6 +53,16 @@ The 80,000 PROS cap binds only when `T` is above ≈ 116.8 million PROS at a 20-
 after a full 7-day gap. Below that, the APR allowance is the effective limit. The allowance restarts at every accepted
 report; unused allowance beyond 7 days is not carried forward. Reports carry no accrual period, so a later report may
 include earlier unreported yield within its own allowance, and the allowance may exceed the yield actually earned.
+
+**Theoretical compounded growth.** For a pool with positive initial `T`, assume a constant annualized rate
+`r = maxAprPpm / 1,000,000`, no external capital flows, no accounting corrections and reporting intervals that cover
+one 365-day year with no allowance accrued before it. Gross compounded growth in `T` is at most `exp(r) − 1`.
+A 30% nominal reporting APR gives an illustrative bound of approximately 35.0%, and a 50% nominal reporting APR gives
+approximately 64.9%.
+
+The bound applies only under these assumptions. The absolute cap, minimum interval, seven-day catch-up window and
+integer rounding still constrain reports. The examples carry no return guarantee. Actual user returns depend on
+accepted rewards, commission, share accounting and other applicable conditions.
 
 ## Pool state (snapshot, block 20,815,667)
 
