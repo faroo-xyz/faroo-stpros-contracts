@@ -43,10 +43,34 @@ Bounded is not the same as correct: the Oracle cannot tell reward from other fun
 |---|---|
 | Unexpected or wrong report pending or likely | Pause the Oracle (Guardian). This also stops deposits and new requests; claims continue |
 | Reporter compromised or wrong | Timelock: `setSlp(newReporter)`, or `setUpdateLimits(0, interval)` to disable reporting until a reviewed reporter is in place |
-| `T` known to be wrong | Timelock: `setTokenAmount(WPROS, expectedOldT, newT)`. It is a compare-and-set: it reverts if `T` changed after review, and it never changes `V`. Commission shares minted by an earlier report are not reversed |
+| `T` known to be wrong | The Timelock corrects `T` with `setTokenAmount`. For a decrease, follow the [downward correction procedure](#downward-oracle-corrections) |
 | `canUpdate` returns true but a report reverts | `canUpdate` is advisory; commission minting can still fail (for example while StPROS is paused). Investigate before retrying |
 
 Unpause only after the cause is understood and the configuration is verified.
+
+### Downward Oracle corrections
+
+Follow this procedure for every known downward correction:
+
+1. Pause the Oracle before scheduling the correction. Keep it paused through post-execution verification.
+2. Confirm `Oracle.paused()` and verify with read-only checks that the pause blocks new deposits (including `mint`
+   and `depositWithPROS`), redemption requests and reward reports. Existing payouts can continue during the Oracle
+   pause. Pause BridgeVault separately if those payouts also need to stop.
+3. At a verified block, reconcile assets, current `T` and `V` for the pool, and outstanding withdrawal liabilities.
+   Use the [queue reconciliation procedure](#bridgevault-custody-recovery-and-fifo-resumption) for the liabilities.
+4. Prepare and review the Oracle calldata for `setTokenAmount(token, expectedOldT, newT)`. Use the reconciled `T` as
+   `expectedOldT` and the reviewed lower, nonzero amount as `newT`. The compare-and-set check reverts with
+   `StaleTokenAmount()` if `expectedOldT` no longer matches `T`.
+5. Schedule the reviewed correction through the existing Timelock and execute it once the operation is ready. Follow
+   the [Timelock execution procedure](GOVERNANCE.md#two-stage-safe-and-timelock-execution) for the applicable delay.
+6. At a verified post-execution block, confirm `T == newT` and that the correction left `V` unchanged. Verify the
+   outstanding withdrawal records and liabilities, accounting for any intervening payouts. The correction leaves
+   previously minted commission shares in place.
+7. After verification and reconciliation, unpause the Oracle only through a separate Timelock operation.
+
+Pausing first is a required operating procedure. The owner-only `setTokenAmount` can also execute while the Oracle is
+unpaused. The pause mitigates stale-rate risk by blocking new requests once it takes effect. Requests accepted
+beforehand may already have locked in the stale rate.
 
 ## BridgeVault custody recovery and FIFO resumption
 

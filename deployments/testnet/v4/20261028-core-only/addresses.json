@@ -1,0 +1,45 @@
+{
+  "chainId": 688689,
+  "releaseId": "stpros-testnet-core-only-v4-20261028",
+  "scope": "stPROS core-only V4; legacy YieldVault side excluded",
+  "sourceHead": "5a94197ec0e670588fba01e530f63ff5f73c1012",
+  "proxies": {
+    "Oracle": "0x6bd39d03d2fbbf14aee362977a09c293b282b0bc",
+    "StPROS": "0xb1437aeea18189eb6d02dc46cd4d28613d582e9a",
+    "BridgeVault": "0xb79db65038a11fa8f5a361e5ff265842b3619ddc",
+    "SlpDistributor": "0x008a7856fecf9a73f5011f77b020877f5d74a7f2"
+  },
+  "implementations": {
+    "Oracle": "0xd9800d1ab5ad677c7baffab3c7e63502d1ff7496",
+    "StPROS": "0xb9be7dbeace883d07717df7a326e0794ebfbafcd",
+    "BridgeVault": "0x0766147680e8c775e6e372f64d4412595f78befd",
+    "SlpDistributor": "0x9cc20b606c09c0c70d9f813f8aaa93c669f32f57"
+  },
+  "runtimeKeccak": {
+    "TimelockController": "0xb884c9eeacf02e5a2d3b461ac21224e263170761d4fd4987cd2378b7136d8764",
+    "Oracle": "0x82239ae962084b69207b5bd1dda06e7f12dc2f8d69124f69e7f0ca88ee25a524",
+    "StPROS": "0xca97539e8a29b612d5a8dedece1b2c2bcec88905e28ce7f79bfa7fff4647e218",
+    "BridgeVault": "0x1d9038d2fc9717b44647638e40ee889b4f955f25677cfd260c15257c7cc5a043",
+    "SlpDistributor": "0xfa824dff1ca8b0ddf019240f571d425034c95f04739ead2e8327907ee5cf577a"
+  },
+  "governance": {
+    "timelock": "0x2e1378a9a3e4fa1cd8d9f28195282fc137b79a3b",
+    "proxyAdmin": "0x79d6028229f2d819a1a4bb52a05bc97f5f37d667",
+    "minDelay": 300,
+    "proposer": "0x4597c97a43dfbb4a398e2b16aa9ce61f90d801dd",
+    "executor": "0x4597c97a43dfbb4a398e2b16aa9ce61f90d801dd",
+    "canceller": "0x4597c97a43dfbb4a398e2b16aa9ce61f90d801dd",
+    "guardian": "0x4597c97a43dfbb4a398e2b16aa9ce61f90d801dd"
+  },
+  "asset": "0x838800b758277cc111b2d48ab01e5e164f8e9471",
+  "outOfScope": {
+    "YieldVaultFactory": "0x558de0e24956a634735914b1ea252c4c2214124c",
+    "factoryImplementation": "0xf51f16d97c80db2c55291e1add00ddfd4e7420d1",
+    "beacon": "0xaa2f4320d36827a4a399ed8d0148d4e316ea5305",
+    "vaultImplementation": "0x2e388f1a9c0ca3529e82e46b2ce01fdfdf635984",
+    "vaultCount": 15,
+    "note": "Factory owner/implementation, beacon and legacy vaults remain unchanged; shared ProxyAdmin upgrade authority is now controlled by the Timelock."
+  },
+  "verifiedAtBlock": 31979721,
+  "verifiedBlockHash": "0x5a97b372a88948015d89f35825b160c0e9819b51cb2a84f02632b4864c47d275"
+}

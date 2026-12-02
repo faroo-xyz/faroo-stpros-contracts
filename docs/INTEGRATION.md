@@ -6,10 +6,9 @@ This guide is for wallets, DeFi protocols, aggregators and front-end or back-end
 Pharos Mainnet. It covers deposits, redemption requests, claims, the queries a UI needs and the events an indexer
 should follow.
 
-**The most important rule:** in stPROS, ERC-4626 `withdraw` and `redeem` **create a redemption request**. They burn
-shares and return immediately, but no PROS or WPROS is transferred in that transaction. The assets are claimed later
-with `withdrawComplete` / `withdrawCompleteToPROS`, after the request's waiting period **and** once redemption
-liquidity reaches it.
+In stPROS, ERC-4626 `withdraw` and `redeem` **create an asynchronous redemption request**. They burn shares and fix
+the asset amount at request time, without transferring assets. `withdrawComplete` and `withdrawCompleteToPROS`
+pay in a later transaction, subject to maturity, the owner's queue order and available liquidity.
 
 ## Network and contracts
 
@@ -61,11 +60,28 @@ transaction.
 - **No minimum-output parameter.** The rate changes only when the Oracle accepts a yield report or governance applies a
   correction; it rises with yield. If you need a hard bound, call from a contract that checks the returned shares (see
   [the Solidity example](#solidity)).
-- **`maxDeposit` / `maxMint`** return the ERC-4626 default (`type(uint256).max`). They do not report pauses.
 - **Reverts.** A deposit reverts when StPROS or the Oracle is paused (`EnforcedPause()`), when `msg.value` is zero
   (`PROSNotSent()`), or when an allowance or balance is missing.
 - **No direct transfers.** Do not send PROS or WPROS directly to the stPROS contract; it mints nothing for them.
   Native PROS is accepted only from the WPROS contract, and forced native transfers cannot be recovered.
+
+## ERC-4626 limits
+
+ERC-165 `supportsInterface` advertises `IERC4626`. The advertised interface does not establish synchronous
+withdrawal behavior. Integrate the request and claim flow described below.
+
+| Inherited view | Return value |
+|---|---|
+| `maxDeposit(receiver)` | `type(uint256).max` in asset units |
+| `maxMint(receiver)` | `type(uint256).max` in share units |
+| `maxWithdraw(owner)` | `previewRedeem(balanceOf(owner))`, a floor-rounded asset quote using the Oracle |
+| `maxRedeem(owner)` | `balanceOf(owner)` in share units |
+
+These views omit the StPROS and Oracle pause checks and the Oracle pool registration check performed when the vault
+updates pool accounting. `maxWithdraw` still requires a working Oracle for its conversion. `maxDeposit` and `maxMint`
+omit checks on the SLP deposit destination. `maxWithdraw` and `maxRedeem` omit the owner's queue capacity check.
+Redemption requests have no SLP funding check. They leave BridgeVault configuration and payout checks to the claim.
+To check execution, simulate the intended call with the actual caller and arguments at the relevant block.
 
 ## Redemptions
 
@@ -74,11 +90,11 @@ transaction.
 ```mermaid
 stateDiagram-v2
     [*] --> Requested: withdraw / redeem (shares burned, amount fixed)
-    Requested --> WaitingLiquidity: createdAt + unbondingPeriod reached
+    Requested --> Mature: createdAt + unbondingPeriod reached
     Requested --> Requested: waiting period running
-    WaitingLiquidity --> Claimable: liquidity reaches the record's queue position
+    Mature --> Claimable: the owner queue preview includes a release for this record
     Claimable --> PartlyClaimed: claim pays part (liquidity covers part)
-    PartlyClaimed --> Claimable: more liquidity
+    PartlyClaimed --> Claimable: the preview includes a release for the remainder
     Claimable --> [*]: claim pays the rest (record removed)
 ```
 
@@ -88,18 +104,17 @@ stateDiagram-v2
      shares rounded up;
    - appends a record to the **owner's** queue and emits `Withdraw`.
 2. **Wait.** The record becomes mature at `createdAt + unbondingPeriod`. `unbondingPeriod` is copied into the record at
-   request time; a later governance change does not affect existing records. Current value:
-   [PARAMETERS.md](PARAMETERS.md#redemption-queue).
-3. **Liquidity.** A mature record is payable only when
-   `getTotalBalance() = BridgeVault liquidity + completedWithdrawal` exceeds the record's `queued` baseline. The
-   baseline is the total of all requests made before it, across all users: the queue is first-in, first-out globally.
-4. **Claim.** The owner calls one of the claim functions. They walk the owner's records in order, pay what is payable
-   and stop at the first record that is not mature or not funded. A record can be paid in part; the remainder stays
-   queued.
+   request time. A later governance change does not affect existing records. See the
+   [parameter snapshot](PARAMETERS.md#redemption-queue).
+3. **Liquidity.** The global frontier `getTotalBalance()` must exceed a record's `queued` baseline for a release.
+   See [global funding and per-owner ordering](ARCHITECTURE.md#redemption-request-and-claim).
+4. **Claim.** The owner calls one of the claim functions. Claims and `canWithdrawalAmount` follow intentional FIFO
+   order within that owner's queue. Both stop at the first immature or unfunded record. A partial release also stops
+   the walk and leaves a remainder at the head of the queue after a successful claim.
 
-**Do not assume a claim date.** The waiting period is a minimum. If the BridgeVault does not yet hold liquidity up to a
-record's queue position, the claim pays nothing for that record (it returns 0 and does not revert), even after the
-waiting period. Liquidity depends on operations, including Pharos unbonding ([SLP-STAKING.md](SLP-STAKING.md)).
+For example, suppose an owner requests a redemption on day 0 with a three-day wait. Governance shortens the waiting
+period to one day before the same owner submits a second request on day 1. The second request matures on day 2 but
+stays behind the first until at least day 3, even if liquidity covers both. These waits are illustrative.
 
 ### Request functions
 
@@ -110,10 +125,11 @@ waiting period. Liquidity depends on operations, including Pharos unbonding ([SL
 
 - `owner` holds the record and is the only account that can claim it (claims use `msg.sender`'s queue). If the caller
   is not `owner`, the caller needs a stPROS allowance from `owner`.
-- If `receiver == owner`, the record has no fixed receiver. The claim pays `msg.sender`, or the receiver passed to
-  `withdrawComplete(receiver, …)`. If `receiver != owner`, the record is bound to `receiver` for good.
+- Legacy records with a zero stored receiver are unbound. New requests with `receiver == owner` also store a zero
+  receiver. Requests with a nonzero stored receiver are bound to it. Unbound records use the `claimReceiver` selected by the
+  [claim overload](#claim-functions).
 - Each owner can have at most `maxWithdrawCount` outstanding records. Another request reverts with
-  `ExceedMaxWithdrawCount(uint256)`. `maxWithdraw` / `maxRedeem` do not reflect this limit or pauses.
+  `ExceedMaxWithdrawCount(uint256)`.
 - Requests revert while StPROS or the Oracle is paused.
 
 ### Claim functions
@@ -124,12 +140,13 @@ waiting period. Liquidity depends on operations, including Pharos unbonding ([SL
 | `withdrawComplete(uint256 maxRecords)` | WPROS | `msg.sender` | their receiver |
 | `withdrawComplete(address receiver)` | WPROS | `receiver` | their receiver |
 | `withdrawComplete(address receiver, uint256 maxRecords)` | WPROS | `receiver` | their receiver |
-| `withdrawCompleteToPROS()` | native PROS | `msg.sender` | their receiver |
-| `withdrawCompleteToPROS(uint256 maxRecords)` | native PROS | `msg.sender` | their receiver |
+| `withdrawCompleteToPROS()` | Native PROS first, WPROS if the native transfer fails | `msg.sender` | their receiver |
+| `withdrawCompleteToPROS(uint256 maxRecords)` | Native PROS first, WPROS if the native transfer fails | `msg.sender` | their receiver |
 
 - Every claim function returns the total amount paid, which can be 0.
 - `maxRecords` bounds the number of records fully consumed in one call (0 means no limit). Use it to bound gas.
-- Native payouts fall back to WPROS if the receiver rejects native PROS.
+- A successful payout through `withdrawCompleteToPROS` can arrive in either asset. Use any `withdrawComplete`
+  overload when the payout asset must be WPROS.
 - Claims work while StPROS or the Oracle is paused. A claim that would pay something reverts while the BridgeVault is
   paused.
 - These functions are overloaded. In ethers v6 call them by full signature, for example
@@ -140,15 +157,26 @@ waiting period. Liquidity depends on operations, including Pharos unbonding ([SL
 | View | Returns |
 |---|---|
 | `getWithdrawals(owner)` | Outstanding records in order: `(queued, pending, createdAt, unbondingPeriod, receiver)[]`. `receiver` is zero for unbound records |
-| `canWithdrawalAmount(owner)` / `canWithdrawalAmount(owner, maxRecords)` | `(claimableNow, fullyClaimableRecords, partialAmount)`. Same walk as a claim, without paying |
+| `canWithdrawalAmount(owner)` / `canWithdrawalAmount(owner, maxRecords)` | Three unnamed `uint256` values in the order below |
 | `withdrawalHead(owner)`, `withdrawalTail(owner)` | Index range of outstanding records: head inclusive, tail exclusive |
 | `getTotalBalance()` | `BridgeVault.getBalance(WPROS) + completedWithdrawal`, the liquidity frontier |
 | `queuedWithdrawal()`, `completedWithdrawal()` | Cumulative requested and cumulative paid amounts; the outstanding total is the difference |
 | `unbondingPeriod()`, `maxWithdrawCount()` | Settings applied to **new** requests |
 
-**Requested total vs. claimable now.** Outstanding = the sum of `pending` over `getWithdrawals(owner)`. Claimable now =
-`canWithdrawalAmount(owner).claimableNow`. Both are previews: an intervening claim, a pause or a governance custody
-action can change the result before a transaction executes.
+Both overloads use the same return order. The names below are documentation labels.
+
+1. `totalAvailableAmount` is the total previewed as claimable in asset base units, including any partial amount.
+2. `fullyConsumedCount` counts the fully covered records from the queue head. A partially covered record is excluded.
+3. `partialConsumedAmount` is the amount covered from the next partially funded record, in asset base units. It is
+   zero if the preview reaches no partially funded record.
+
+The single-argument overload calls the two-argument overload with `maxRecords = 0`. A positive `maxRecords` caps the
+number of records examined from the queue head. Zero adds no record limit.
+
+**Outstanding and previewed amounts.** Sum `pending` over `getWithdrawals(owner)` for the outstanding amount at that
+block. The first `canWithdrawalAmount` result is an advisory payout estimate. It reserves no liquidity and does not
+guarantee successful execution. BridgeVault pause, registration and actual custody can prevent a payout even with a
+positive preview. See [custody recovery limitations](RECOVERY.md#bridgevault-custody-recovery-and-fifo-resumption).
 
 **Liquidity still needed for a record:** `max(0, queued + pending − getTotalBalance())`.
 
@@ -243,20 +271,29 @@ await (await stpros.redeem(toRedeem, me, me)).wait();      // burns shares; pays
 **5. Query the queue**
 
 ```ts
-const now = BigInt((await reader.getBlock("latest"))!.timestamp);
-const frontier: bigint = await stprosRead.getTotalBalance();
-for (const w of await stprosRead.getWithdrawals(me)) {
-  const unlockAt = w.createdAt + w.unbondingPeriod;
-  const state = now < unlockAt ? "waiting period"
-    : frontier <= w.queued ? "waiting for liquidity"
-    : frontier - w.queued >= w.pending ? "claimable" : "partly claimable";
-  console.log(formatEther(w.pending), state, "unlocks at", unlockAt.toString());
+const block = (await reader.getBlock("latest"))!;
+const now = BigInt(block.timestamp);
+const atBlock = { blockTag: block.number };
+const [records, [claimableNow, fullyClaimableRecords, partialAmount]] = await Promise.all([
+  stprosRead.getWithdrawals(me, atBlock),
+  stprosRead.canWithdrawalAmount(me, atBlock),
+]);
+for (const [index, w] of records.entries()) {
+  const position = BigInt(index);
+  const maturesAt = w.createdAt + w.unbondingPeriod;
+  let state = "blocked by an earlier record";
+  if (position < fullyClaimableRecords) {
+    state = "claimable in preview";
+  } else if (position === fullyClaimableRecords) {
+    state = partialAmount > 0n ? "partly claimable in preview"
+      : now < maturesAt ? "waiting period" : "waiting for liquidity";
+  }
+  console.log("pending", formatEther(w.pending), state, "matures at", maturesAt.toString());
 }
-const [claimableNow] = await stprosRead.canWithdrawalAmount(me);
 ```
 
-The loop shows each record's own state. A claim also stops at the first record that is not payable, so a later record
-is never paid before an earlier record of the same owner. `canWithdrawalAmount` applies that rule.
+Both reads use the same block. Only the prefix covered by the owner-level preview is marked claimable or partly
+claimable.
 
 **6. Claim**
 
@@ -305,22 +342,22 @@ contract StPROSDepositor {
 interface IERC20Like { function transfer(address to, uint256 value) external returns (bool); }
 ```
 
-A contract that **holds** stPROS and redeems it is the owner of the record and must call the claim itself. It must be
-able to receive WPROS or native PROS. Native payouts send PROS with a plain `call`; if that fails, the payout is sent
-as WPROS.
+A contract that **holds** stPROS and redeems it is the owner of the record and must call the claim itself. A contract
+receiving a payout through `withdrawCompleteToPROS` should handle both assets described under
+[Claim functions](#claim-functions).
 
 ## Events and indexing
 
 | Contract | Event | When | Notes |
 |---|---|---|---|
 | StPROS | `Deposit(sender, owner, assets, shares)` | `deposit`, `mint`, `depositWithPROS` | `owner` is the share receiver |
-| StPROS | `Withdraw(sender, receiver, owner, assets, shares)` | Redemption **request** | No assets moved. After a transaction with one request, its record index is `withdrawalTail(owner) − 1` |
-| StPROS | `WithdrawalCompleted(caller, receiver, tokenAmount)` | Each record paid, fully or in part | `caller` is the queue owner. One event per record touched |
+| StPROS | `Withdraw(sender, receiver, owner, assets, shares)` | Redemption **request** | Index as a request without payment. After a transaction with one request, its record index is `withdrawalTail(owner) − 1` |
+| StPROS | `WithdrawalCompleted(caller, receiver, tokenAmount)` | Each record paid, fully or in part | Index as payment. `caller` is the queue owner. One event per record paid |
 | StPROS | `Transfer(from, to, value)` | Mint, burn, transfer | Commission mints come from `0x0` to the Treasury |
 | StPROS | `CommissionMinted(caller, account, shares)` | Yield report with commission | `caller` is the Oracle |
 | StPROS | `UnbondingPeriodChanged`, `MaxWithdrawCountChanged`, `SlpChanged`, `BridgeVaultChanged` | Governance | Apply to new requests only |
 | Oracle | `TokenAmountUpdated(token, addedAmount, newTokenAmount)` | Accepted yield report | Rate change: refresh conversions |
-| Oracle | `CommissionMinted(token, vToken, account, tokenAmount, vTokenAmount)` | Same report | PROS value and shares of the commission |
+| Oracle | `CommissionMinted(token, vToken, account, tokenAmount, vTokenAmount)` | Same report | Fee calculated in PROS and actual number of commission shares minted |
 | Oracle | `PoolUpdated(token, tokenAmount, vTokenAmount, isMint)` | Every deposit and request | New `T`, `V` |
 | Oracle | `SetTokenAmount(token, tokenAmount, vTokenAmount)` | Governance correction of `T` | Rate change, up or down |
 | Oracle | `UpdateLimitsChanged`, `MaxAprPpmChanged`, `CommissionConfigChanged`, `SlpChanged` | Governance | Report limits, commission, reporter |
@@ -330,22 +367,21 @@ as WPROS.
 
 - BridgeVault declares `EthReceived` but the current implementation does not emit it. Track liquidity with
   `getBalance(WPROS)` or native balance reads.
-- A UI should derive a request's state from `getWithdrawals` and `getTotalBalance` at the current block, not from
-  events alone: liquidity changes without a StPROS event.
+- Derive current record status from `getWithdrawals` and `canWithdrawalAmount` at the same block. Liquidity can change
+  without a StPROS event.
 - Public RPCs limit `eth_getLogs` to 1,000-block ranges; page your log queries.
 
 ## Risks for integrators
 
 - **Pricing.** The rate depends on yield reports from one reporter, within on-chain limits. Governance can correct
-  `T` downwards (`Oracle.setTokenAmount`). Requests made before an announced correction keep their fixed amounts.
-- **Commission.** Commission is minted on every amount the Oracle accepts as a report. Non-reward funds reported by
-  mistake raise the rate and are charged commission too; this is guarded operationally, not by the contracts
-  ([SLP-STAKING.md](SLP-STAKING.md#known-risk-principal-reported-as-yield)).
-- **Yield timing.** Yield accrues off-chain and is credited only when reported. A deposit made just before a report
-  shares in it; a redemption request made just before a report does not.
-- **Liquidity.** Redemptions depend on operational funding of the BridgeVault. The contracts guarantee order, not
-  timing.
+  `T` downwards (`Oracle.setTokenAmount`).
+  See [how corrections affect outstanding requests and remaining shares](ARCHITECTURE.md#redemption-request-and-claim).
+- **Commission.** Commission is calculated on any amount the Oracle accepts as a report, including misclassified
+  non-reward funds. Shares are minted only when the calculation rounds to a positive number of shares.
+  See [reward provenance](SLP-STAKING.md#known-risk-principal-reported-as-yield).
+- **Yield timing.** Native staking rewards enter the pool accounting when reported.
+  See [which shares participate in a report](ARCHITECTURE.md#yield-report-and-commission).
+- **Liquidity.** Redemptions depend on operational funding of the BridgeVault, including
+  [Pharos unbonding](SLP-STAKING.md#principal-flow).
 - **Governance.** The Timelock can upgrade every core contract, change parameters and move BridgeVault custody
   (`emergencyWithdraw`). Delays and roles: [GOVERNANCE.md](GOVERNANCE.md).
-- **ERC-4626 differences.** `withdraw` / `redeem` do not transfer assets. `max*` views do not reflect pauses or the
-  per-owner record limit.

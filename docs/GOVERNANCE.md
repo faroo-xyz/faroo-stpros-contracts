@@ -81,7 +81,7 @@ grants to other accounts are visible only through `RoleGranted` / `RoleRevoked` 
 | Upgrade the YieldVault implementation | Timelock | `YieldVaultFactory.upgradeBeaconTo` |
 | Change Oracle parameters, reporter, commission, or correct `T` | Timelock | `setMaxAprPpm`, `setUpdateLimits`, `setCommissionConfig`, `setSlp`, `setTokenAmount` |
 | Change the waiting period or the record limit | Timelock | `StPROS.setUnbondingPeriod`, `setMaxWithdrawCount` (new requests only) |
-| Change the SlpDistributor whitelist or keeper | Timelock | `setSlps`, `setKeeper` |
+| Change the SlpDistributor whitelist or keeper | Timelock | `setSlps`, `setKeeper`. See [SlpDistributor configuration](#slpdistributor-configuration) |
 | Move BridgeVault custody | Timelock | `BridgeVault.emergencyWithdraw` |
 | Pause a core contract | Guardian Safe, or the Timelock as owner | `pause()` |
 | Unpause | Timelock only | `unpause()` |
@@ -121,6 +121,23 @@ Rules for every Timelock operation:
 Safe transaction packages are archived in [governance/](../governance/README.md).
 Entries distinguish original preparation metadata from verified execution records; check the package status and
 fresh chain state before use.
+
+### SlpDistributor configuration
+
+During proxy construction, `initialize` accepts a zero keeper and an empty SLP whitelist. A zero keeper leaves
+`keeper` unset and emits no `KeeperChanged`, so deployment can precede assigning the operational keeper. The owner
+can assign it later through `setKeeper`, which rejects the zero address.
+
+Use `SlpDistributor.pause()` to suspend distributions in an emergency. The distributor can still receive native PROS
+while paused. See [emergency controls](RECOVERY.md#emergency-controls).
+
+`setSlps` rejects zero addresses for both additions and removals. Adding a destination also requires contract code.
+After validation, adding an existing member or removing a nonmember succeeds without changing membership.
+`setSlps` emits one `SlpWhitelistUpdated` per actual membership change.
+
+A repeated call or a mistaken removal can succeed without changing the whitelist. After execution, verify the
+intended final membership with `isSlp(address)` for individual destinations or `getSlps()` for the full set.
+Use `slpCount()` to cross-check the expected size. A successful receipt alone does not establish a membership change.
 
 ### Actions executed directly, without the Timelock
 

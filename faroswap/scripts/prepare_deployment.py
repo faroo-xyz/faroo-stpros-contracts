@@ -36,6 +36,8 @@ GSP_TEMPLATE = "0x81b04c62c53a716b7b5ce7fe8de42ab665bca935"
 TEMPLATE_RUNTIME_KECCAK = "0xb0bf3be474fb6a7bdfe8c2ee8e7d5f98fd46a44153f8c7b5aa8b8a86ce7cd3e1"
 GOV_SAFE = "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca"
 DEPLOYER = "0x8ce84e9fa0101d317d8956d73610ad3e0e219d41"
+# Confirmed synchronization executor (owner decision 2026-11-16): syncPrice trigger only.
+SYNC_EXECUTOR = "0x677933905a31f13228e026d204f75f50d461b4d5"
 
 LP_FEE = 500000000000000
 MT_FEE = 0
@@ -266,6 +268,7 @@ def main():
             "wpros": WPROS,
             "govSafe": GOV_SAFE,
             "deployerAndFunder": DEPLOYER,
+            "confirmedSyncExecutor": SYNC_EXECUTOR,
             "lpFeeRate": LP_FEE,
             "mtFeeRate": MT_FEE,
             "k": K,
@@ -316,12 +319,13 @@ def main():
             },
             {
                 "step": 3,
-                "title": "Safe: explicitly authorize the sync executor",
+                "title": "Safe: explicitly authorize the confirmed sync executor",
                 "via": GOV_SAFE,
                 "to": proxy_at,
-                "calldataStatus": "INCOMPLETE - executor address not yet chosen; regenerate this package once known",
-                "calldataWhenKnown": enc(selector("setExecutor(address,bool)"), "0x" + "00" * 20, 1)[:10] + "<executor-pad32><0001>",
-                "verification": f"cast call {proxy_at} 'isExecutor(address)(bool)' <executor> -> true",
+                "calldata": enc(selector("setExecutor(address,bool)"), SYNC_EXECUTOR, True),
+                "executor": SYNC_EXECUTOR,
+                "permissionScope": "syncPrice() trigger only - no ownership, upgrade, price-limit or liquidity authority",
+                "verification": f"cast call {proxy_at} 'isExecutor(address)(bool)' {SYNC_EXECUTOR} -> true; expect event ExecutorUpdated({SYNC_EXECUTOR}, true)",
             },
             {
                 "step": 4,

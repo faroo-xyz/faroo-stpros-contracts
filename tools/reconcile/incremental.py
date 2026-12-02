@@ -125,7 +125,7 @@ def bootstrap(store, plan):
                 proof.get('status') != 'PASS' or not same(proof.get('snapshot'), plan['snapshot'])):
             raise EvidenceError('authenticated source proof differs from published fixed-snapshot closeout')
     # Preserve first-round and P0 outputs exactly; publish an independent immutable copy.
-    commit_snapshot(store, plan, result, out)
+    commit_snapshot(store, plan, result, out, historical=True)
     return load_boundary(store)
 
 
@@ -150,7 +150,10 @@ def recover_snapshot(store):
     store.put('checkpoints/completed-snapshot.json', {'key': key})
 
 
-def commit_snapshot(store, plan, result, source):
+def commit_snapshot(store, plan, result, source, *, historical=False):
+    # Only bootstrap imports pre-census reports, after checking their original manifest.
+    if not historical and result.get('withdrawalCoverageComplete') is not True:
+        raise EvidenceError('cannot finalize incomplete native withdrawal census')
     folder = report_dir(store, plan['snapshot'])
     # Prepare the sealed evidence and report checksums BEFORE the directory commit point.
     # Recovery can finish either side of the rename; it never regenerates a sealed report.
@@ -230,6 +233,7 @@ def summary(store, plan, result, logs, states):
     for addr, row in states.get('custody', {}).items():
         if any(n in row.get('name', '') for n in ('BridgeVault', 'SlpDistributor', 'RewardsVault')):
             custody[addr] = {'name': row['name'], **{k: amount(old_states.get('custody', {}).get(addr, {}).get(k), row.get(k)) for k in ('native', 'WPROS')}}
+    from .assets import withdrawal_totals
     staking = {}
     for addr, positions in result.get('externalState', {}).get('positions', {}).items():
         keys = ('activeStakeIncludingCompoundedRewards', 'pendingStakeIncludingCompoundedRewards', 'pendingWithdrawStake', 'unclaimedRewards')
@@ -237,6 +241,10 @@ def summary(store, plan, result, logs, states):
         for key in keys:
             values = [p.get(key) for p in positions.get('pools', [])]
             total = sum(values) if values and all(v is not None for v in values) else None
+            staking[addr][key] = {'raw': total, 'decimal': decimal(total)}
+        totals = withdrawal_totals(positions) if result.get('withdrawalCoverageComplete') else None
+        for key, total in zip(('unbondingOrClaimableIncludingRewards', 'unbondingPrincipal', 'unbondingRewards'),
+                              totals or (None, None, None)):
             staking[addr][key] = {'raw': total, 'decimal': decimal(total)}
         staking[addr]['classification'] = positions.get('classification', 'PROVISIONAL')
     relevant_events = [e for e in result.get('routing', []) + result.get('governance', [])

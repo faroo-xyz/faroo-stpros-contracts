@@ -1,0 +1,30 @@
+{
+  "safeTxHash": "0x31d063153659712c4ea686dcd1766efc464773560abc32f9b4a1e912776af8dd",
+  "nonce": 34,
+  "safe": "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca",
+  "proposer": "0x4597c97a43dfbb4a398e2b16aa9ce61f90d801dd",
+  "confirmations": [
+    "0x4597c97a43dfbb4a398e2b16aa9ce61f90d801dd"
+  ],
+  "confirmationsRequired": 3,
+  "executed": false,
+  "operationId": "0x4f9d294c33421c804547bdc6d0161149ac15df9a1b16a030460618690fa70207",
+  "timelockTimestamp": 0,
+  "chainPin": {
+    "hash": "0xb1eccaa52be77a6d05ff66372cec2365a8e57d0fad69f81d7e581508316d1f37",
+    "number": "0x177527b",
+    "stateRoot": "0x99d25229095370654a5dcc069aaf5260c73340773d6da774d81770154843a209",
+    "timestamp": "0x6b0f9897"
+  },
+  "serviceRecord": "https://api.safe.global/tx-service/pharos/api/v1/multisig-transactions/0x31d063153659712c4ea686dcd1766efc464773560abc32f9b4a1e912776af8dd/",
+  "legacyImplementations": {
+    "0xec1d6163e05b3f5d0fb8f354881f6c8b793ad612": "0xc3d088842dcf02c13699f936bb83dfbbc6f721ab",
+    "0xc53d2c9dd1e488e23ff77e219ca68d8138f90c2c": "0xd15e3eb96409ff2c5be569d132a4520e324a1124",
+    "0xd0c44d3079e97ff285dd7a3e4e0246320a9487e5": "0xe6985303e0c917bda24c4566bb2f9af99916c531"
+  },
+  "observedApr": 500000,
+  "safeUrl": "https://app.safe.global/transactions/tx?safe=pharos:0x3658e00f5DDb9Fa0c7e9820e8d16C3C17eaB73CA&id=multisig_0x3658e00f5DDb9Fa0c7e9820e8d16C3C17eaB73CA_0x31d063153659712c4ea686dcd1766efc464773560abc32f9b4a1e912776af8dd",
+  "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+  "value": "0",
+  "scheduleCalldataHash": "0xe82e7e90cd6960a99989e2d7a291a4486b3103f132ce78ea4afad668ecd93013"
+}

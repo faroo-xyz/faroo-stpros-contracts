@@ -1,0 +1,13 @@
+{
+  "contract": "SlpPharosRewardsVault",
+  "address": "0x51aed543997dc8211b513a0e765f3a5eb2fe412f",
+  "txHash": "0xc745114661c42641d9628de657fd0ed8964c51a9f99fddcc3daef6aa066b6faa",
+  "block": 24596761,
+  "blockHash": "0x881aa9e40b3c260a86c3c3acacda807ebe8871f6548a2c796121fe83d21c3941",
+  "sender": "0x8ce84e9fa0101d317d8956d73610ad3e0e219d41",
+  "runtimeKeccak": "0x2971efda885c24a76892a33b42eed321bebb0640801c60efd78cf9905c3482bb",
+  "creationKeccak": "0xa6f304ff540849d36ad38adfdc4e7d44f54499cfbc940c4baeadad9aa540efd4",
+  "pin": 24596766,
+  "gasUsed": 1670583,
+  "feeWei": 16705830000000000
+}

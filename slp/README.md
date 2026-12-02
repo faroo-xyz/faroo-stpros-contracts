@@ -1,14 +1,15 @@
-# SLP deployed-source module
+# SLP sources and build verification
 
-This module maintains the two deployed Pharos SLP contract types without changing their behavior or on-chain state. It is independent of the frozen stPROS core compiler inputs and OpenZeppelin 5.6.1 vendor closure.
+The two Pharos SLP implementations under `slp/contracts/` are the active remediation sources. The deployed source, tools and original mock tests are fixed at Git baseline `54b3f701fcad9a240f88919d6f1b9485a94fd65d`. The SLP module uses a separate build profile from the frozen stPROS core.
 
 - Production logic: Solidity 0.8.28, OpenZeppelin 5.3.0, optimizer 200, **paris**.
 - Core stPROS remains **cancun** with its existing 13 protected artifact identities.
 - `DEPENDENCIES.json` pins the four original project sources and nineteen required OZ source files, their virtual source-unit names, hashes and upstream commits.
 - `deployments/PROVENANCE.json` identifies three distinct proxies and implementations and thirteen append-only historical records. Constructor administrators are historical facts; they are not the current role baseline.
 - `build-reference.json` pins compiler bytes, exact original Standard JSON inputs, complete target compiler outputs, selectors, and five namespaces per target. It has no automatic refresh command.
+- `candidate-build.json` pins the two active implementation files and their historical build reference. The candidate reuses the same pinned dependency closure and compiler settings.
 
-The canonical builder reads source bytes from this module's disk files, reconstructs the original `contracts/pharos/...` and `@openzeppelin/...` virtual paths, and checks equality with the preserved original solcInputs. It compiles each target separately with no import callback and an empty environment. No runtime read from the vETH or Research repositories, package manager, compiler download, network call, signing or transaction preparation is used.
+The exporter materializes the fixed Git baseline under `slp-deployed-baseline/` inside the isolated export. The deployed builder reconstructs its Standard JSON input from those source files and checks equality with the preserved original solcInputs. The candidate builder uses the active source files at the same compiler source-unit names and checks ABI and storage compatibility. Both builders compile each target with no import callback and an empty compiler environment.
 
 ## Build in a safe export
 
@@ -16,13 +17,15 @@ Run the existing repository exporter/runner. Never run a compiler or Foundry fro
 
 ```sh
 dest=$(tools/verify/export.sh | tail -1)
-tools/verify/run.sh "$dest" python3 -B slp/tools/build.py --solc '/absolute/path/to/approved/solc-0.8.28'
+slp_solc='/absolute/path/to/approved/solc-0.8.28'
+tools/verify/run.sh "$dest/slp-deployed-baseline" python3 -B slp/tools/build.py --solc "$slp_solc"
+tools/verify/run.sh "$dest" python3 -B slp/tools/build_candidate.py --solc "$slp_solc"
 tools/verify/run.sh "$dest" python3 -B tools/ci/canonical.py
 ```
 
 The currently reviewed native binary is `0.8.28+commit.7893614a.Darwin.appleclang`, SHA256 `81515b0e53deaa266d549545ccaac0a5a96e6d4e8201c77f673b2c710976d9ea`. Other platforms need a separately reviewed compiler identity; there is no fallback or download.
 
-Outputs are written only inside the export at `slp/out-native/<contract>/`: exact `input.json`, `output.json`, canonical `artifact.json`, `build-info.json`, and separate storage-probe input/output. `out-native/manifest.json` is written only after every check succeeds. A failed build clears an older success manifest; old artifact files alone never establish a completed build. Storage probes are analysis artifacts, not deployable contract candidates.
+Deployed build outputs are under the baseline export's `slp/out-native/`, with exact compiler inputs and outputs, canonical artifacts, build info and storage probes. Candidate inputs, outputs and compatibility results are under the active export's `slp/out-native/candidates/v2/`. Both builders publish their success manifests after validation and clear stale manifests at the start of a build.
 
 Full runtime bytes, metadata, ABI, selectors, creation bytecode and compiler output fields must match the historical artifacts. Namespace evidence covers both the business struct and inherited Initializable, AccessControl, AccessControlEnumerable and ReentrancyGuard structs, including nested mappings/sets and packed offsets. Empty ordinary `storageLayout.storage` does not mean these contracts have no storage.
 
@@ -46,24 +49,66 @@ Phase 1 observed at block 22633551 that the three administrators and ProxyAdmin 
 `tests/test_build.py` exercises deterministic full builds and rejection of changed/missing sources, dependencies, compiler inputs, compiler bytes, configuration, deployment identities, namespace offsets and selectors. Run inside the export:
 
 ```sh
-tools/verify/run.sh "$dest" python3 -B -m unittest discover -s slp/tests -p test_build.py -v
+tools/verify/run.sh "$dest/slp-deployed-baseline" python3 -B -m unittest discover -s slp/tests -p test_build.py -v
 ```
 
 The Python tests locate only installed SVM candidates whose bytes match the approved compiler hash.
 `foundry.toml` remains frozen; test-only remappings are provided by `tools/check.sh`.
-The original 76 Solidity tests are in `tests/`, with a separate hashed test dependency
-closure. They use MockStaking/MockOracle and ERC1967Proxy, not a mainnet fork.
-Foundry artifacts are never canonical release references.
+The 76 original Solidity tests run against the deployed baseline. C01–C04 tests in
+`tests/SlpRewardProvenance.t.sol` run against the active sources and reuse the existing
+MockStaking, MockOracle and ERC1967Proxy fixtures. Foundry artifacts are separate
+from the canonical build evidence.
 
 From the repository root, `make slp-build`, `make slp-test`, and `make slp-verify`
-create fresh exports and run the independent gates. `slp-verify` also runs the
+create fresh exports and run the corresponding deployed and candidate gates. `slp-verify` also runs the
 reconciliation, native build, core artifact and toolchain regressions. It preserves
 failure exit codes; it does not refresh references. See `docs/TOOLCHAIN.md`.
 
-Reconciliation defaults to the local manifest-backed artifact provider. Original Git
+Reconciliation defaults to the local manifest-backed artifact provider, which reads the
+two historical implementation sources from their pinned original compiler inputs. Original Git
 origins remain historical facts, not commits claimed to exist in this repository.
 The fixed historical snapshot and current incremental runtime/upgrade guards remain
 separate. Current mainnet fork tests are opt-in in `fork-tests/`; see `docs/SLP-STAKING.md` and the
 Batch 3 evidence archive for the authenticated pin and execution qualifications. The original 76 mocks remain separate.
 
-The deployed two-step reward flow, principal/donation mixing risk, full-balance RewardsVault reporting and five historical UNVERIFIED economic/governance findings are unchanged. Build parity is not an audit or upgrade approval.
+Historical deployment verification covers the existing on-chain contracts. The
+candidate migration checks run in `tests/SlpMigration.t.sol` and the opt-in
+Timelock batch rehearsal in `fork-tests/SlpMigrationMainnet.t.sol`.
+
+## Candidate initialization and migration
+
+For fresh deployments, pass each existing `initialize` call as proxy
+constructor data with an empty Keeper list. Construct the RewardsVault first,
+then the two SLP proxies. Configure the vault's SLP0 return destination and the
+Oracle's reporter, then complete V2 configuration through the designated
+ProxyAdmin. Grant Keeper roles only after verifying configuration on all
+three proxies.
+
+For existing V1 deployments, quiesce Keeper operations and reconcile historical
+claims, forwarding and vault balances. Schedule one Timelock batch of
+`ProxyAdmin.upgradeAndCall` calls with the two SLP proxies first and the
+RewardsVault last. Each call must include its `migrateV2` data. Verify deployed
+identities, governance actors, configuration and runtime hashes before scheduling
+and again before execution. Any exceptional correction of an SLP proxy's
+RewardsVault address requires a separately approved governance upgrade.
+
+## Candidate pool permissions
+
+| Entry points | Role | Pool membership |
+|---|---|---|
+| `registerPoolId`, `unregisterPoolId` | `DEFAULT_ADMIN_ROLE` (Timelock) | Each SLP has its own approval list |
+| `bond`, `batchBond`, `settleReward`, `batchSettleReward` | `WHITELIST_ROLE` (Keeper) | Approved pools only |
+| `unbond`, `claim`, `claimReward` and their batch forms | `WHITELIST_ROLE` (Keeper) | Existing positions in removed pools remain eligible under native staking rules |
+| `compoundRewards(bytes32)` | `WHITELIST_ROLE` (Keeper) | Always reverts for the Keeper with `DirectCompoundingDisabled(poolId)` |
+
+The Keeper can claim rewards, reconcile the native credit, forward eligible cash to
+the RewardsVault, report it, and bond the returned cash to an approved pool.
+
+## Candidate Keeper reporting
+
+Read `pendingReportableRewards()` for the qualified amount. Use `notifyOracle()`
+to report it all or `notifyOracle(uint256)` to specify a smaller amount in wei.
+Use the complete function signature when encoding either overload. Before submitting,
+the Keeper can call Oracle `canUpdate(wpros, amount)` to check the selected amount
+against the current per-report limits and cooldown. A successful report forwards
+exactly the reported amount to the configured SLP return destination.

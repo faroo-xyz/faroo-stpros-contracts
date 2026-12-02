@@ -152,6 +152,11 @@ interface IStaking {
      */
     function undelegate(bytes32 _poolId) external returns (uint256 amount, uint256 unlockEpoch);
 
+    /// @notice Queues withdrawal of the specified amount of effective stake from the caller's position.
+    /// @return queuedAmount Amount queued, including any proportionate unclaimed rewards.
+    /// @return unlockEpoch Epoch when the queued funds become withdrawable.
+    function undelegatePartial(bytes32 poolId, uint256 amount) external returns (uint256 queuedAmount, uint256 unlockEpoch);
+
     /**
      * @notice Claims unclaimed rewards from a validator's pool for the caller
      * @param _poolId Unique identifier of the validator's pool

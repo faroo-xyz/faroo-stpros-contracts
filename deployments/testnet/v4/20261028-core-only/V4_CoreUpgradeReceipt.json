@@ -1,0 +1,192 @@
+{
+  "chainId": 688689,
+  "releaseId": "stpros-testnet-core-only-v4-20261028",
+  "scope": "stPROS core-only V4; legacy YieldVault side excluded",
+  "operationId": "0x0b3b825058ec5c497d01e87ce73cb0f505a813ede911308010011a23b3a3148b",
+  "deployments": {
+    "Oracle": {
+      "transaction": "0xa1cfcffc4dd2ee73e2c42b83898f18b32fb4819af18ae89bfed1f634120200ca",
+      "address": "0xd9800d1ab5ad677c7baffab3c7e63502d1ff7496",
+      "blockNumber": 31978952,
+      "blockHash": "0x01506a8901058a42423f91001a2e1fa6c79baf7a6d840d321426a9f09d7415db",
+      "status": 1,
+      "gasUsed": 2325521
+    },
+    "StPROS": {
+      "transaction": "0x40e8d137f81ea0304a4cac239c545d53ab6e5ade9a4dcf21aec1121a0d9c47f0",
+      "address": "0xb9be7dbeace883d07717df7a326e0794ebfbafcd",
+      "blockNumber": 31978965,
+      "blockHash": "0x4124f106ffd4b21ed6002e0db8b31c653dc34c2b85d98c39e90fc395c697e8f7",
+      "status": 1,
+      "gasUsed": 3636493
+    },
+    "BridgeVault": {
+      "transaction": "0x68031a02a3dacdf4aa67d95ae58c2c5af9dfcb415bbc6edfe26c442ba22f23c3",
+      "address": "0x0766147680e8c775e6e372f64d4412595f78befd",
+      "blockNumber": 31978981,
+      "blockHash": "0xadcc54a57dc3e51280505e792ba5c1f603ff0c9e9aa46877a169d63096325004",
+      "status": 1,
+      "gasUsed": 1629895
+    },
+    "SlpDistributor": {
+      "transaction": "0x441716a6849672cb484ce88b23fd7ff889aa18453c8a20fd97e42a037e4d5d96",
+      "address": "0x9cc20b606c09c0c70d9f813f8aaa93c669f32f57",
+      "blockNumber": 31978992,
+      "blockHash": "0xa82002565191420b913d281bda85b4127da6de211635a7830d5d3df7a10c6245",
+      "status": 1,
+      "gasUsed": 1327782
+    },
+    "TimelockController": {
+      "transaction": "0x10fe25f303a8ebe7a1546342cb150e0ad9de8ad673529136ce2a99a3f92dfb8f",
+      "address": "0x2e1378a9a3e4fa1cd8d9f28195282fc137b79a3b",
+      "blockNumber": 31979003,
+      "blockHash": "0x89510233c3aabecb09e72d35329940ea9c40a93aa6fad9cf2f1526dbdd028b1d",
+      "status": 1,
+      "gasUsed": 1608976
+    }
+  },
+  "configuration": {
+    "maxAprPpm": 300000,
+    "updateInterval": 3600,
+    "commissionRatePpm": 100000,
+    "unbondingPeriod": 0
+  },
+  "before": {
+    "coreImplementations": {
+      "Oracle": "0xf4caf6898a9316994b736cd03b3bfbe964e95384",
+      "StPROS": "0x64dc1e8b5e9515de37b58b4d8629bf89bcd1f576",
+      "BridgeVault": "0xafe333e1035020f48226c4e2931efa68a0688e47",
+      "SlpDistributor": "0x6a3dd86669e24723ac0ef0e30c2dd9ad1a8c2a45"
+    },
+    "factory": {
+      "owner": "0x000000000000000000000000b29eaea575bd4bae7d9a301446e6204c3a23adf1",
+      "implementation": "0x000000000000000000000000f51f16d97c80db2c55291e1add00ddfd4e7420d1",
+      "beaconImplementation": "0x0000000000000000000000002e388f1a9c0ca3529e82e46b2ce01fdfdf635984"
+    }
+  },
+  "after": {
+    "Oracle": {
+      "implementation": "0xd9800d1ab5ad677c7baffab3c7e63502d1ff7496",
+      "version": 4,
+      "owner": "0x2e1378a9a3e4fa1cd8d9f28195282fc137b79a3b",
+      "guardian": "0x4597c97a43dfbb4a398e2b16aa9ce61f90d801dd"
+    },
+    "StPROS": {
+      "implementation": "0xb9be7dbeace883d07717df7a326e0794ebfbafcd",
+      "version": 4,
+      "owner": "0x2e1378a9a3e4fa1cd8d9f28195282fc137b79a3b",
+      "guardian": "0x4597c97a43dfbb4a398e2b16aa9ce61f90d801dd"
+    },
+    "BridgeVault": {
+      "implementation": "0x0766147680e8c775e6e372f64d4412595f78befd",
+      "version": 4,
+      "owner": "0x2e1378a9a3e4fa1cd8d9f28195282fc137b79a3b",
+      "guardian": "0x4597c97a43dfbb4a398e2b16aa9ce61f90d801dd"
+    },
+    "SlpDistributor": {
+      "implementation": "0x9cc20b606c09c0c70d9f813f8aaa93c669f32f57",
+      "version": 4,
+      "owner": "0x2e1378a9a3e4fa1cd8d9f28195282fc137b79a3b",
+      "guardian": "0x4597c97a43dfbb4a398e2b16aa9ce61f90d801dd"
+    },
+    "pool": [
+      16337224207403112867298,
+      8168593395984985963473
+    ],
+    "supply": 8168593395984985963473
+  },
+  "operator": "E1; owner-run Foundry commands with existing imported account",
+  "authorization": "Owner explicitly approved this one testnet core-four deployment/upgrade exception; no mainnet or YieldVault-side upgrade authorized.",
+  "handoff": {
+    "transaction": "0xa3bd58d723fa556222d0110c4e6561bacf926d8cee44f9ac0dbd4eafb491b54f",
+    "blockNumber": 31979073,
+    "blockHash": "0x764c32621e0b090e54fc2d931e63ba2f88a830e6ee72d0da5bc1ab99ad50600c",
+    "status": 1,
+    "gasUsed": 28516
+  },
+  "schedule": {
+    "transaction": "0x6e7510aded5a72667c58453b1a56692ea2b6be2772d17f8ecb9d8969450cb9c8",
+    "blockNumber": 31979093,
+    "blockHash": "0x0001f50bf1e45848431650478d236c516b0958453076d9df45ddad20f018c3f2",
+    "status": 1,
+    "gasUsed": 92562
+  },
+  "execute": {
+    "transaction": "0x8ac7dea59b4675b23f5d2368dfd934d4f6d38f0769ea86f559925b0469b0a8ee",
+    "blockNumber": 31979350,
+    "blockHash": "0x308d2b90ecbd1a55eb8ac19f0162c1a9d2e91798287a085bb89ef73d6eea12f8",
+    "status": 1,
+    "gasUsed": 363374
+  },
+  "verification": {
+    "scope": "SECURITY VERIFICATION \u2014 bounded testnet-only V4 upgrade completion",
+    "result": "PASS",
+    "assertions": 122,
+    "freshBlock": 31979721,
+    "freshBlockHash": "0x5a97b372a88948015d89f35825b160c0e9819b51cb2a84f02632b4864c47d275",
+    "elapsedScheduleToExecuteSeconds": 401,
+    "verificationFile": "verification.json",
+    "verificationSha256": "075c90479ec970912c61ea702983f3022feedd94c28cd846cfcd4b183222488d"
+  },
+  "artifactReferenceBinding": {
+    "status": "PASS",
+    "scope": "20 ABI/creation/runtime hash field bindings of the actual deployed artifact package to protected tools/ci/r4-reference.json; complements independent on-chain runtime/payload verification",
+    "referenceSha256": "ea7758ce71792a9dc34dbe319df67b5b7bf61352c3c13d3e5d733aad4d3a2465",
+    "checks": {
+      "Oracle.abi": true,
+      "Oracle.creationBytecode": true,
+      "Oracle.deployedBytecode": true,
+      "Oracle.runtimeKeccak": true,
+      "StPROS.abi": true,
+      "StPROS.creationBytecode": true,
+      "StPROS.deployedBytecode": true,
+      "StPROS.runtimeKeccak": true,
+      "BridgeVault.abi": true,
+      "BridgeVault.creationBytecode": true,
+      "BridgeVault.deployedBytecode": true,
+      "BridgeVault.runtimeKeccak": true,
+      "SlpDistributor.abi": true,
+      "SlpDistributor.creationBytecode": true,
+      "SlpDistributor.deployedBytecode": true,
+      "SlpDistributor.runtimeKeccak": true,
+      "TimelockController.abi": true,
+      "TimelockController.creationBytecode": true,
+      "TimelockController.deployedBytecode": true,
+      "TimelockController.runtimeKeccak": true
+    }
+  },
+  "statePreservedChecks": {
+    "Oracle_preserved_slp()": true,
+    "Oracle_preserved_maxUpdateAmount()": true,
+    "Oracle_preserved_commissionAccount()": true,
+    "Oracle_preserved_commissionRatePpm()": true,
+    "StPROS_preserved_unbondingPeriod()": true,
+    "StPROS_preserved_maxWithdrawCount()": true,
+    "SlpDistributor_preserved_keeper()": true,
+    "SlpDistributor_preserved_getSlps()": true,
+    "Oracle_preserved_poolInfo(address)": true,
+    "Oracle_preserved_tokenToVToken(address)": true,
+    "Oracle_preserved_vTokenAddresses(address)": true,
+    "StPROS_preserved_totalSupply()": true,
+    "StPROS_preserved_totalAssets()": true,
+    "StPROS_preserved_queuedWithdrawal()": true,
+    "StPROS_preserved_completedWithdrawal()": true,
+    "StPROS_preserved_totalCanWithdrawAmount()": true,
+    "StPROS_preserved_asset()": true,
+    "StPROS_preserved_oracle()": true,
+    "StPROS_preserved_bridgeVault()": true,
+    "StPROS_preserved_slp()": true,
+    "BridgeVault_preserved_weth()": true,
+    "BridgeVault_preserved_vTokenAddresses(address)": true,
+    "BridgeVault_preserved_vTokenByAsset(address)": true,
+    "BridgeVault_preserved_getBalance(address)": true,
+    "factory_all_selected_state_preserved": true,
+    "beacon_and_15_vaults_selected_state_preserved": true
+  },
+  "limitations": [
+    "Core-only testnet release; not full assertR4 or mainnet release acceptance",
+    "No new full CI, fork or rebuild in completion review; prior 18 tests, 33-check fork and frozen artifact parity carried",
+    "No complete historical holder/ticket/queue proof, exhaustive historical role discovery or live post-upgrade user-operation writes",
+    "Single public RPC endpoint observation; E1 single-EOA governance/guardian and 300-second testnet delay accepted"
+  ]
+}

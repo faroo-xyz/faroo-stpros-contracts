@@ -318,9 +318,9 @@ class ReplayTransitionTests(unittest.TestCase):
 class CoverageTests(unittest.TestCase):
     def test_disjoint_staking_buckets(self):
         from .assets import provisional_coverage
-        e = {'positions': {'slp': {'pools': [{'activeStakeIncludingCompoundedRewards': 100,
+        e = {'withdrawalCoverageComplete': True, 'positions': {'slp': {'pendingWithdrawalsV5': [], 'pools': [{'activeStakeIncludingCompoundedRewards': 100,
             'pendingStakeIncludingCompoundedRewards': 20, 'principalStake': 110, 'pendingWithdrawStake': 80,
-            'unclaimedRewards': 7}], 'pendingUndelegations': [{'processed': 0, 'amount': 80, 'principalAmount': 75}]}}}
+            'unclaimedRewards': 7}], 'pendingUndelegations': [{'processed': 0, 'amount': 80, 'principalAmount': 75, 'rewardAmount': 5}]}}}
         result = provisional_coverage({'cash': {'native': 10, 'WPROS': 0}}, e,
                                       {'T': 180, 'queued': 50, 'completed': 20})
         self.assertEqual(result['provisionalGrossAssets'], 210)

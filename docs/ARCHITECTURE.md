@@ -67,12 +67,18 @@ asset is WPROS.
 - **Deposits.** `deposit` / `mint` pull WPROS, mint shares, call `Oracle.onMint`, unwrap the WPROS and send native PROS
   to `slp()`, the SlpDistributor. `depositWithPROS()` does the same from `msg.value` and mints to `msg.sender`.
   StPROS keeps no deposit balance.
+- **Native receipt.** The base `VToken.receive()` is intentionally empty and virtual so it can accept PROS from asset
+  unwrapping. The surrounding deposit flow accounts for deposits and mints shares. The `StPROS.receive()` override
+  accepts ordinary native transfers only from its configured asset contract and rejects other senders. It limits
+  execution to the sender check and emits no event to fit WPROS's 2,300-gas withdrawal stipend. Forced credits can
+  still increase the native balance. Users deposit through the [deposit entry points](INTEGRATION.md#deposits).
 - **Conversions.** `convertToShares` / `convertToAssets`, all `preview*` functions and `totalAssets()` are computed by
   the Oracle from its pool `T` / `V`, not from a token balance.
 - **Redemption requests.** ERC-4626 `withdraw` / `redeem` burn the owner's shares, call `Oracle.onRedeem` and append a
   `Withdrawal` record to the owner's queue. No asset leaves at this point.
-- **Claims.** `withdrawComplete*` pay matured, funded records from the BridgeVault: WPROS for `withdrawComplete`,
-  native PROS for `withdrawCompleteToPROS`.
+- **Claims.** `withdrawComplete*` pay matured, funded records from BridgeVault. All `withdrawComplete` overloads pay
+  WPROS. `withdrawCompleteToPROS` prefers native PROS with a WPROS fallback.
+  See [claim functions](INTEGRATION.md#claim-functions).
 - **Commission.** `mintCommission` can be called only by the Oracle; it mints commission shares to the Treasury.
 - **Controls.** Owner (the Timelock) setters, guardian pause and owner-only unpause come from
   `GuardedOwnableUpgradeable`. Claims are not blocked by a StPROS pause; they depend on the BridgeVault (below).
@@ -100,20 +106,29 @@ the user pays.
 | Accepted yield report `Δ` (`update`) | `T += Δ` | `V += c` (commission shares) |
 | Governance compare-and-set correction (`setTokenAmount`) | `T = newT` if `T == expectedOldT` | unchanged |
 
+**vToken authorization.** `initializePool`, `onMint` and `onRedeem` require the caller to be registered and to
+match `tokenToVToken[token]`. Ownership alone grants no access to these accounting paths. Oracle checks the caller's
+`asset()` separately and raises `InvalidVTokenAsset` if it differs from `token`. For these paths,
+`NotVToken(address)` identifies the rejected caller. In `migrateFromV3`, that error identifies the configured
+vToken that failed the registration check.
+
 **Yield reports.** Only the configured reporter (`Oracle.slp()`) can call `update(WPROS, Δ)`. A report is accepted only
 when all of these hold:
 
 1. the Oracle is not paused, `0 < Δ ≤ maxUpdateAmount` and the pool has shares;
 2. at least `updateInterval` seconds have passed since `lastUpdateAt(WPROS)`;
-3. `Δ ≤ T × maxAprPpm × min(elapsed, 7 days) / (365 days × 1,000,000)`.
+3. `Δ` is within the APR allowance calculated from the current `T` and elapsed time.
 
-**Commission.** With rate `r` = `commissionRatePpm` / 1,000,000, the commission in PROS is `f = floor(Δ × r)`. It is
-paid as `c = floor(f × V / (T + Δ − f))` new shares, minted to `commissionAccount` through `StPROS.mintCommission`. After
-the report the Treasury's new shares are worth `f`, and all other holders share `Δ − f`. Deposits and redemption
-requests are not charged. Commission applies to whatever amount the Oracle accepts as a report: the Oracle cannot tell
-reward from other funds, so non-reward funds reported by mistake are charged as well
-([SLP-STAKING.md](SLP-STAKING.md#known-risk-principal-reported-as-yield)). Values:
-[PARAMETERS.md](PARAMETERS.md#oracle-and-yield-reporting).
+The per-report formula and the assumptions behind the compounded growth bound are in
+[Oracle and yield reporting](PARAMETERS.md#oracle-and-yield-reporting).
+
+**Commission.** With rate `r` = `commissionRatePpm` / 1,000,000, the fee in PROS is `f = floor(Δ × r)`. The Oracle
+mints `c = floor(f × V / (T + Δ − f))` shares to `commissionAccount` through `StPROS.mintCommission` when `c > 0`.
+Both floors operate on integer base units. At the post-report rate, the new commission shares represent up to
+`f` PROS. Deposits and redemption requests are not charged. A report can incur commission even if it includes
+non-reward funds because the Oracle does not distinguish their source.
+See [reward provenance](SLP-STAKING.md#known-risk-principal-reported-as-yield) and
+[commission parameters](PARAMETERS.md#oracle-and-yield-reporting).
 
 `canUpdate(token, amount)` previews these checks. It is advisory: a report it accepts can still revert, for example when
 commission minting fails while StPROS is paused.
@@ -124,16 +139,54 @@ or in the BridgeVault.
 
 ### BridgeVault
 
-`BridgeVault` (`contracts/BridgeVault.sol`) holds the liquidity that pays redemption claims.
+`BridgeVault` (`contracts/BridgeVault.sol`) holds liquidity for redemption claims. Principal returns and redemption
+payouts are routed within Pharos and require no cross-chain bridge. See the [principal flow](SLP-STAKING.md#principal-flow).
 
-- It registers StPROS for the WPROS asset with the wrapped-native flag (`weth()` = WPROS). Its WPROS balance for
-  accounting is its **native PROS balance**: `getBalance(WPROS)` returns `address(this).balance`.
-- It accepts native PROS from any sender (`receive()`); the keeper sends liquidity through the SlpDistributor.
-- Only a registered vToken (StPROS) can pay out, and only its own asset, through `withdrawToken` (native, with WPROS
-  fallback when the receiver rejects native) or `withdrawTokenWrapped` (wraps and sends WPROS). Both are blocked while
-  the BridgeVault is paused.
-- WPROS donated to the vault does not count as liquidity until anyone calls `unwrapWrapped()`.
+- With `weth()` set to WPROS, redemption liquidity is measured in **native PROS**.
+  `getBalance(WPROS)` returns `address(this).balance`.
+- WPROS held directly by BridgeVault is excluded from available redemption liquidity until it is unwrapped. The
+  existing operational procedure monitors BridgeVault's WPROS balance and calls the permissionless `unwrapWrapped()`
+  when needed.
+- Its intentionally empty payable `receive()` accepts native PROS from any sender, including funding through
+  SlpDistributor and WPROS unwrapping. It keeps no separate deposit ledger, emits no event, and performs no
+  share minting or Oracle yield reporting. Redemption payouts require separate claim calls.
+- Only a registered vToken can call `withdrawToken` or `withdrawTokenWrapped`. Both are blocked while BridgeVault
+  is paused. `withdrawToken` requires `token` to match the caller's `asset()`. Registration rejects a zero asset
+  address, excluding the `address(0)` native sentinel as a registered asset. `withdrawTokenWrapped` requires the
+  caller's asset to match `weth`. StPROS passes WPROS for the native-preferred claim. When it matches the configured
+  `weth`, BridgeVault tries native PROS first.
+  See [claim functions](INTEGRATION.md#claim-functions).
 - `emergencyWithdraw` is owner-only (the Timelock).
+
+#### Wrapped-native registration
+
+The stPROS product uses WPROS as its sole canonical wrapped-native redemption asset. BridgeVault intentionally uses
+one global `weth` value across all registrations to support this single-asset design.
+The Pharos Mainnet snapshot at block 20,815,667 records the StPROS proxy as the WPROS registration and `weth()`
+as WPROS. See the [pinned parameter snapshot](PARAMETERS.md#bridgevault-and-slpdistributor).
+
+Only the owner can change registrations through `setVToken`. Verified snapshots at blocks 20,815,667 and 23,285,512
+recorded the Timelock as BridgeVault owner. See [governance roles](GOVERNANCE.md#roles).
+
+- Enabling a registration with `isWeth = true` sets or replaces `weth` with that vToken's asset. Enabling one
+  with `isWeth = false` leaves the slot as it is.
+- Disabling a registration clears `weth` if the vToken's asset equals the currently stored value, regardless of
+  the `isWeth` argument. `VTokenSet` echoes the input flag, which alone does not establish the resulting
+  configuration. Use `WethChanged` to track slot writes and read `weth()` to confirm the result.
+
+Governance reviews must preserve the StPROS/WPROS relationship. Check the following before execution against the
+verified current state and the expected result of the proposed calls. Check them again at a verified
+post-execution block:
+
+1. `vTokenAddresses(StPROS)` is true and `StPROS.asset()` is the canonical WPROS.
+2. `vTokenByAsset(WPROS)` returns the intended StPROS proxy and `weth()` equals the canonical WPROS.
+3. `getBalance(WPROS)` reflects BridgeVault's native PROS balance, and both the wrapped and native-preferred
+   claims follow the documented [payout paths](INTEGRATION.md#claim-functions).
+
+Owner-only access is enforced on-chain. Preserving the canonical configuration depends on governance review and
+state checks. If `weth` is cleared or replaced with another asset, `getBalance(WPROS)` reads the vault's WPROS token
+balance. This can understate redemption liquidity. A wrapped payout that reaches the asset check reverts, and a
+native-preferred claim can pay WPROS directly from the vault's token balance without trying native PROS.
 
 ### SlpDistributor
 
@@ -266,15 +319,18 @@ sequenceDiagram
     BV-->>Owner: WPROS or PROS (to the record's receiver)
 ```
 
-- **Fixed amount.** The PROS amount is fixed when the request is made. Later yield reports do not change it, and the
-  request earns no further yield.
-- **Waiting period.** Each record stores the `unbondingPeriod` in force when it was created. A later change of the
-  global setting does not affect existing records.
-- **Global FIFO.** Each record stores `queued`, the cumulative requested amount before it. Let `available` =
-  `BridgeVault.getBalance(WPROS) + completedWithdrawal`, as returned by `getTotalBalance()`. A matured record can be paid
-  `min(available − queued, pending)`. Earlier requests are therefore served first, across all users.
-- **Per-owner order.** A claim walks the caller's own records in order and stops at the first record that is not yet
-  matured or not yet funded. A record can be paid in part.
+- **Fixed amount.** A redemption request burns shares and fixes the PROS amount in the same transaction. Later yield
+  reports and Oracle exchange-rate corrections leave that amount unchanged. Under the accepted product design, a
+  downward correction lowers the exchange rate for remaining shareholders and leaves existing queued liabilities intact.
+- **Waiting period.** The `unbondingPeriod` stored at request time determines when the record can become eligible for
+  a claim, subject to liquidity. A later change of the global setting does not affect existing records.
+- **Global liquidity frontier.** Each record starts with `queued` equal to the cumulative amount requested across all
+  owners before it. `getTotalBalance()` returns the frontier `F = BridgeVault.getBalance(WPROS) + completedWithdrawal`.
+  A mature record reached by the queue walk has a calculated release of `min(F − queued, pending)` when `F > queued`.
+  A later mature, funded request can pay before an earlier request from another owner if that owner has yet to claim.
+- **Per-owner FIFO.** A claim and `canWithdrawalAmount` both start at the owner's queue head. See the
+  [redemption lifecycle](INTEGRATION.md#lifecycle) for the queue walk and
+  [BridgeVault custody recovery](RECOVERY.md#bridgevault-custody-recovery-and-fifo-resumption) for payout limits.
 - **Receiver.** A request whose receiver equals the owner stores no receiver, and the claim pays the claimer or the
   receiver passed to `withdrawComplete(receiver)`. A request with a different receiver is bound to it.
 - **Outstanding records** per owner are capped by `maxWithdrawCount`.
@@ -300,20 +356,43 @@ sequenceDiagram
     Op->>RV: notifyOracle()
     RV->>OR: update(WPROS, balance)
     OR->>OR: checks: interval, APR allowance, absolute cap
-    OR->>ST: mintCommission(treasury, c)
     OR->>OR: T += Δ, V += c
+    opt c > 0
+        OR->>ST: mintCommission(commissionAccount, c)
+    end
     RV->>SP: send balance (re-staked by operations)
 ```
 
-After a report, every share is worth more PROS. Reported PROS is sent back to the SlpPharosProxy and stays in the
-protocol. The value is paid out only when holders redeem.
+Native staking rewards accrue outside the Oracle's pool accounting. Accrual alone leaves the stPROS exchange rate
+unchanged. The Oracle adds rewards to `T` when it accepts a report, so reported rewards can raise the rate in discrete
+steps. All shares outstanding immediately before a report participate in the same rate change, subject to dilution
+from commission shares. Depositors who enter before a report can share in rewards accrued before their deposits.
+Shares burned by an earlier redemption request are already out of `V` and do not participate in the subsequent report.
+
+This is the intended design. It uses a shared exchange rate without individual holding-period reward balances or a
+time-weighted distribution guarantee. It retains the existing model without deposit fees, holding-period restrictions
+on reward participation or streaming reward accounting.
+
+**Illustrative report.** With `T = 1,000 PROS`, `V = 1,000 stPROS`, `Δ = 5 PROS` and a 10% commission rate, the
+commission formula mints `c = 0.497760079641612742 stPROS`. The rate moves from `RateBefore = T / V = 1` to
+`RateAfter = (T + Δ) / (V + c) ≈ 1.0045` PROS per stPROS. Converting one stPROS to assets with integer rounding
+down gives 1.0045 PROS after the report. The full `Δ` increases pool assets, while existing shares gain according
+to the rate after commission dilution. At full commission, an accepted report can leave the rate unchanged.
+
+Smaller, more frequent reports generally reduce the unreported rewards that a last-minute deposit can share in.
+`updateInterval` is the earliest permitted spacing between reports. The actual timing depends on the reporter and
+on whether a report meets the acceptance checks. At Pharos Mainnet block 23,285,512, the minimum was 12,600 seconds
+(3.5 hours). A deposit just before a report can still share in that batch. Monitoring can flag unusual deposits.
+
+Reported PROS is sent back to the SlpPharosProxy and stays in the protocol. Holders realize that value through
+redemption requests and claims.
 
 ## Properties and limits
 
 | Topic | Behaviour |
 |---|---|
 | Value of a share | `T / V`, changed only by accepted yield reports and governance corrections. Deposits and redemptions keep it constant up to rounding |
-| Redemption timing | Not guaranteed. It needs the record's waiting period **and** BridgeVault liquidity above the record's queue position |
+| Redemption timing | Depends on the stored waiting period, the owner's FIFO queue and BridgeVault liquidity |
 | Liquidity | The Oracle accounts for PROS that may be staked. Redemption liquidity depends on the keeper and on Pharos unbonding |
 | Pauses | A StPROS or Oracle pause stops deposits and new requests. A BridgeVault pause stops claim payouts. Unpause is Timelock-only |
 | Upgrades | Every core implementation and the vault beacon can be upgraded only by the Timelock |

@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MODULE = ROOT / 'slp'
 # Reviewed Batch 1 references. Updating these is a design/evidence change.
 REFERENCE_SHA256 = 'b701b84fe13e380156beb56622e2829c90a93f27dd7eadfed5e30dbcc19e8978'
+NATIVE_STAKING_INTERFACE = 'contracts/interfaces/pharos/IStaking.sol'
 
 
 class LocalProvider:
@@ -31,8 +32,19 @@ class LocalProvider:
         for path, entry in self.provenance['records'].items():
             if digest(self.read(path)) != entry['sha256']:
                 raise EvidenceError('SLP deployment record drift: ' + path)
-        for entry in self.deps['sources'].values():
-            if digest(self.read(entry['path'])) != entry['sha256']:
+        # These paths have active candidate versions. Historical bytes come
+        # from the pinned original inputs and are checked against the dependency lock.
+        self.historical_sources = {}
+        for name, target in self.reference['contracts'].items():
+            std = json.loads(self.read(target['inputRecord']))
+            virtual = target['source']
+            self.historical_sources[virtual] = std['sources'][virtual]['content'].encode()
+            if name == 'SlpPharosProxy':
+                self.historical_sources[NATIVE_STAKING_INTERFACE] = (
+                    std['sources'][NATIVE_STAKING_INTERFACE]['content'].encode()
+                )
+        for virtual, entry in self.deps['sources'].items():
+            if digest(self.source_bytes(virtual)) != entry['sha256']:
                 raise EvidenceError('SLP source drift: ' + entry['path'])
         self.instances = {}
         from .attestation import SNAPSHOT, runtime_binding
@@ -57,7 +69,7 @@ class LocalProvider:
             meta = json.loads(record['metadata'])
             std = json.loads(self.read(target['inputRecord']))
             for virtual, source in meta['sources'].items():
-                if (self.read(self.deps['sources'][virtual]['path']).decode() != source['content']
+                if (self.source_bytes(virtual).decode() != source['content']
                         or std['sources'][virtual]['content'] != source['content']):
                     raise EvidenceError('SLP compiler/source closure mismatch')
             selectors = {abi.item_signature(i): selector(abi.item_signature(i))[2:] for i in record['abi'] if i['type'] == 'function'}
@@ -77,6 +89,11 @@ class LocalProvider:
         except OSError as exc:
             raise EvidenceError('missing SLP evidence: ' + relative) from exc
 
+    def source_bytes(self, virtual):
+        if virtual in self.historical_sources:
+            return self.historical_sources[virtual]
+        return self.read(self.deps['sources'][virtual]['path'])
+
     def origin_bytes(self, revision, path):
         entry = self.provenance['records'].get(path)
         if entry and revision == entry['originCommit'] and path == entry['originPath']:
@@ -84,5 +101,5 @@ class LocalProvider:
         entry = self.deps['sources'].get(path)
         if entry and path == entry['origin']['path'] and revision in (
                 entry['origin']['commit'], entry['origin'].get('sourceChangeCommit')):
-            return self.read(entry['path'])
+            return self.source_bytes(path)
         raise EvidenceError('unsupported SLP historical source version')

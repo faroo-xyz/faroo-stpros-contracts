@@ -4,8 +4,9 @@
 
 `slp/` is the authoritative current maintenance module for the deployed SlpPharosProxy and SlpPharosRewardsVault types.
 The historical source repository and original deployment records remain provenance, not runtime dependencies.
-`slp/contracts/pharos/`, `slp/DEPENDENCIES.json`, `slp/deployments/PROVENANCE.json` and `slp/build-reference.json`
-bind exact sources, dependencies, original compiler source-unit names, complete ABI, metadata and runtime bytes.
+`slp/contracts/pharos/` holds the active C01–C09 upgrade candidate. The deployed sources are pinned at Git baseline
+`54b3f701fcad9a240f88919d6f1b9485a94fd65d`. The unchanged reference, dependency manifest and deployment
+records bind the historical sources, compiler source-unit names, ABI, metadata and runtime bytes.
 The separate SLP build is Solidity 0.8.28 / OZ 5.3.0 / paris; the core remains unchanged.
 
 ## Deployment status
@@ -43,11 +44,36 @@ Registered pools are read independently from each instance; Keeper may add/remov
 to native Staking `0x4100000000000000000000000000000000000000`. `unbond` / `batchUnbond` request exit; `claim` /
 `batchClaim` request settlement. Pool membership, maturity, native implementation and response validity remain checks.
 
-`transferBack` sends cash to each SLP's configured `getBridgeVault()`: **SlpDistributor**, despite the historical getter
-name. Keeper can then distribute to BridgeVault `0xf1df1cb080256f48e8702c24149136e4a6dec25e` for redemption liquidity.
-`totalBonded` and `totalUnbonded` are cumulative counters, not TVL or withdrawable balances. Native returns may include
-both principal and reward; these require off-chain classification. Claim events measure synchronous balance changes
-and cannot certify delayed node credits or native economic formulas.
+`transferBack` sends native PROS to the configured principal return destination. The storage field `_bridgeVault`
+and getter `getBridgeVault()` are historical names for that address. The getter returns the configured destination
+without verifying that it is the core BridgeVault. At the mainnet snapshot block 22640026, both SLP proxies pointed
+to **SlpDistributor**. Keeper can then use `distribute` to allocate funds to BridgeVault
+`0xf1df1cb080256f48e8702c24149136e4a6dec25e` for redemptions or to authorized staking destinations.
+
+The administrator can change the destination using `setBridgeVault(address)` under the existing
+[pool management permissions](#pool-management). The candidate retains the historical field name, storage location,
+function selectors and events for compatibility.
+
+### Cumulative staking accounting
+
+The deployed baseline and the candidate use the same accounting for the existing delegation, undelegation and
+stake-claim calls.
+
+| Counter or event | Meaning |
+|---|---|
+| `totalBonded` and `Bonded.amount` | The counter accumulates requested amounts from successful `bond` and `batchBond` calls. Each event records the requested amount for its pool. Native delegation can refund excess funds, so the recorded amount can exceed the actual increase in stake. |
+| `totalUnbonded` and `Unbonded.amount` | The counter accumulates amounts returned by native undelegation. Each event records the returned amount for its pool and the native unlock epoch. The amount is queued for withdrawal and can include unclaimed rewards as well as principal. |
+| `Claimed.amount` | The synchronous change in the SLP proxy's native balance across the pool's `claimStake` call. Delayed native reward settlement requires separate evidence. |
+
+The C09 candidate adds `unbond(bytes32,uint256)` and `batchUnbond(bytes32[],uint256[])` for partial undelegation.
+They use the same returned-amount convention for `totalUnbonded` and `Unbonded`, using the amount and unlock epoch
+returned by native `undelegatePartial`. The deployed SLP baseline exposes the full undelegation entry points.
+
+Neither cumulative counter measures current stake, available cash, NAV or redemption liquidity. Subtracting
+`totalUnbonded` from `totalBonded` cannot reliably recover net stake. Use native staking positions and pending
+withdrawal state, reconciled against settlement and cash evidence. The exit and stake-claim paths do not
+automatically qualify rewards included in withdrawal proceeds as reportable yield. See [reward flow](#reward-flow)
+and [candidate Keeper reporting](../slp/README.md#candidate-keeper-reporting).
 
 ## Reward flow
 
@@ -68,6 +94,9 @@ At the dated pin Oracle reporter is RewardsVault, owner is Timelock, unpaused; m
 interval 12,600 seconds, max APR 500,000 ppm. APR allowance can be tighter than the absolute cap.
 
 ## Pool management
+
+The table describes the deployed baseline at the dated pin. See the
+[candidate pool permissions](../slp/README.md#candidate-pool-permissions) for C03.
 
 | Function | Authority |
 |---|---|
