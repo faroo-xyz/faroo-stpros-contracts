@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0
 pragma solidity 0.8.28;
 
+import {Arrays} from "@openzeppelin/contracts/utils/Arrays.sol";
+import {Vm} from "forge-std/Vm.sol";
 import {Test} from "forge-std/Test.sol";
 import {StdStorage, stdStorage} from "forge-std/StdStorage.sol";
 import {IStaking} from "../contracts/interfaces/pharos/IStaking.sol";
@@ -9,6 +11,7 @@ import {SlpPharosRewardsVault} from "../contracts/pharos/SlpPharosRewardsVault.s
 
 interface ISlpProxyAdmin {
     function owner() external view returns (address);
+    function transferOwnership(address owner_) external;
     function upgradeAndCall(address proxy, address implementation, bytes calldata data) external payable;
 }
 
@@ -37,7 +40,20 @@ interface ISlpOracleForkView {
     function updateInterval() external view returns (uint256);
 }
 
+interface IWithdrawalConfig {
+    function getConfig(string calldata key) external view returns (string memory);
+    function setConfig(string[] calldata keys, string[] calldata values) external;
+}
+
+interface ISupplyView {
+    function totalSupply() external view returns (uint256);
+}
+
 interface IStakingV5ForkView {
+    function cfg() external view returns (IWithdrawalConfig);
+    function DEFAULT_WITHDRAW_WINDOW() external view returns (uint256);
+    function getUserActiveWithdrawalPoolsV5(address user, uint256 cursor, uint256 limit)
+        external view returns (bytes32[] memory, uint256 nextCursor, uint256 total);
     function currentEpoch() external view returns (uint256);
     function getActiveWithdrawalRequestIdsV5(bytes32 pool, address delegator) external view returns (uint256[] memory);
     function getWithdrawalRequestV5(bytes32 pool, address delegator, uint256 requestId)
@@ -73,6 +89,11 @@ contract SlpMigrationMainnetTest is Test {
     IStaking private constant STAKING = IStaking(0x4100000000000000000000000000000000000000);
     IStakingV5ForkView private constant V5 = IStakingV5ForkView(address(STAKING));
 
+    bytes32 private constant QUEUED = keccak256("WithdrawalQueuedV5(address,bytes32,uint256,uint256,uint256,uint256,uint256,uint256)");
+    ISupplyView private constant STPROS = ISupplyView(address(bytes20(hex"6b0a44c64190279f7034b77c13a566e914fe5ec4")));
+
+    uint256 private constant LEGACY_PIN = 21_482_739;
+
     struct Batch {
         address[] targets;
         uint256[] values;
@@ -86,12 +107,31 @@ contract SlpMigrationMainnetTest is Test {
     function setUp() public {
         assertEq(block.chainid, 1672);
         assertEq(block.number, vm.envUint("SLP_C05_FORK_BLOCK"));
+        assertEq(address(STAKING).codehash, 0xa556a9adc47326095f40ba388c70d3533ac9f422f83fcebebc067c72df73aecf);
+        slpCandidate = _deploy("SLP_C05_PROXY_CREATION", "SLP_C05_PROXY_RUNTIME");
+        vaultCandidate = _deploy("SLP_C05_VAULT_CREATION", "SLP_C05_VAULT_RUNTIME");
+        if (block.number == LEGACY_PIN) {
+            assertEq(STAKING.getImplAddress(), address(bytes20(hex"874e39d44a2b3da5697decd9d44a2416ad8004d5")));
+            assertEq(STAKING.getImplAddress().codehash, 0x92dbbfa47c0b9d34fc536bdc7413bf51bb685dafb443545d5ef2c87a199a6621);
+            assertEq(PROXY_ADMIN.owner(), GOVERNANCE_SAFE);
+            assertTrue(TIMELOCK.hasRole(keccak256("EXECUTOR_ROLE"), GOVERNANCE_SAFE));
+            for (uint256 i; i < 3; ++i) {
+                address proxy = _proxies()[i];
+                assertEq(vm.load(proxy, ADMIN), _word(address(PROXY_ADMIN)));
+                address impl = address(uint160(uint256(vm.load(proxy, IMPLEMENTATION))));
+                assertEq(impl.codehash, i == 2 ? bytes32(0x08c89ff66bb36f6ca361f89c06a45cbd79b480e5c5201b3cc93a4833318c50eb)
+                                               : bytes32(0x48686658ca6bf1f01e3f47ddadc34c1531b4104c2c5ed12ca785fcf235fc0aa3));
+                assertEq(vm.load(proxy, INITIALIZABLE), bytes32(uint256(1)));
+            }
+            _assertRewardCountersReconciled();
+            return;
+        }
+        assertEq(STAKING.getImplAddress(), address(bytes20(hex"9c6791f6dc5ba11a3919d72b496ed059e4f81cf4")));
+        assertEq(STAKING.getImplAddress().codehash, 0x8f807b31ca48defccd344366937d21f3bd111dff67ac2d072367e4c5dc8e4d00);
         assertEq(PROXY_ADMIN.owner(), address(TIMELOCK));
         assertTrue(TIMELOCK.hasRole(keccak256("PROPOSER_ROLE"), GOVERNANCE_SAFE));
         assertTrue(TIMELOCK.hasRole(keccak256("EXECUTOR_ROLE"), EXECUTOR));
         assertEq(TIMELOCK.getMinDelay(), 1 days);
-        slpCandidate = _deploy("SLP_C05_PROXY_CREATION", "SLP_C05_PROXY_RUNTIME");
-        vaultCandidate = _deploy("SLP_C05_VAULT_CREATION", "SLP_C05_VAULT_RUNTIME");
         for (uint256 i; i < 3; ++i) {
             address proxy = _proxies()[i];
             assertEq(vm.load(proxy, ADMIN), _word(address(PROXY_ADMIN)));
@@ -111,6 +151,8 @@ contract SlpMigrationMainnetTest is Test {
         assertEq(address(SLP0).balance, 900_477_898_680_448_494_054);
         Batch memory batch = _upgradeBatch(GUARDIAN);
         bytes32 id = _schedule(batch);
+        _queueExitedPool(PARTIAL_POOL);
+        _queueExitedPool(MATURE_POOL);
         bytes32 historical = _historicalState();
         _execute(batch);
         assertTrue(TIMELOCK.isOperationDone(id));
@@ -186,6 +228,8 @@ contract SlpMigrationMainnetTest is Test {
         assertEq(block.number, 23_906_422);
         Batch memory batch = _upgradeBatch(address(0));
         bytes32 id = _schedule(batch);
+        _queueExitedPool(PARTIAL_POOL);
+        _queueExitedPool(MATURE_POOL);
         bytes32 historical = _historicalState();
         bytes32 migrationState = _migrationState();
         vm.expectRevert(SlpPharosRewardsVault.InvalidAddress.selector);
@@ -194,6 +238,74 @@ contract SlpMigrationMainnetTest is Test {
         assertFalse(TIMELOCK.isOperationDone(id));
         assertEq(_migrationState(), migrationState);
         assertEq(_historicalState(), historical);
+    }
+
+    function _queueExitedPool(bytes32 pool) private returns (uint256 unlock) {
+        assertGt(STAKING.getDelegator(pool, address(SLP0)).stake, 0);
+        assertEq(_ids(SLP0, pool).length, 0);
+        vm.prank(KEEPER);
+        SLP0.unbond(pool);
+        assertEq(STAKING.getDelegator(pool, address(SLP0)).stake, 0);
+        uint256[] memory ids = _ids(SLP0, pool);
+        assertEq(ids.length, 1);
+        (,,, unlock,) = V5.getWithdrawalRequestV5(pool, address(SLP0), ids[0]);
+    }
+
+    function test_ExitedPoolClaimChangesNativeSnapshot() public {
+        assertEq(block.number, 23_906_422);
+        _queueExitedPool(MATURE_POOL);
+        uint256 unlock = _queueExitedPool(PARTIAL_POOL);
+        (bytes32[] memory secondPage, uint256 next, uint256 total) =
+            V5.getUserActiveWithdrawalPoolsV5(address(SLP0), 1, 1);
+        assertEq(next, total);
+        assertEq(secondPage.length, 1);
+        assertEq(secondPage[0], PARTIAL_POOL);
+        _setNativeEpoch(unlock);
+        bytes32 beforeClaim = _nativePosition(STAKING, address(SLP0));
+        vm.prank(KEEPER);
+        SLP0.claim(PARTIAL_POOL);
+        assertEq(_ids(SLP0, PARTIAL_POOL).length, 0);
+        assertNotEq(_nativePosition(STAKING, address(SLP0)), beforeClaim);
+    }
+
+    function test_LegacyRequestPreservedAcrossMigrationAndRollback() public {
+        assertEq(block.number, LEGACY_PIN);
+        vm.prank(KEEPER);
+        SLP0.unbond(PARTIAL_POOL);
+        IStaking.PendingUndelegation[] memory pending = STAKING.getUserPendingUndelegations(address(SLP0));
+        assertEq(pending.length, 1);
+        assertEq(pending[0].poolId, PARTIAL_POOL);
+        assertEq(pending[0].delegator, address(SLP0));
+        assertGt(pending[0].principalAmount, 0);
+        assertFalse(pending[0].processed);
+
+        // At the pre-V5 pin the Safe still owned ProxyAdmin. Rehearse its handover on this fork.
+        vm.prank(GOVERNANCE_SAFE);
+        PROXY_ADMIN.transferOwnership(address(TIMELOCK));
+        assertEq(PROXY_ADMIN.owner(), address(TIMELOCK));
+        bytes32 historical = _legacyWithdrawalsHash();
+        bytes32 migrations = _migrationState();
+        Batch memory invalid = _upgradeBatch(address(0));
+        bytes32 id = _schedule(invalid);
+        vm.expectRevert(SlpPharosRewardsVault.InvalidAddress.selector);
+        _execute(invalid);
+        assertTrue(TIMELOCK.isOperationReady(id));
+        assertEq(_migrationState(), migrations);
+        assertEq(_legacyWithdrawalsHash(), historical);
+
+        Batch memory valid = _upgradeBatch(GUARDIAN);
+        id = _schedule(valid);
+        _execute(valid);
+        assertTrue(TIMELOCK.isOperationDone(id));
+        _assertMigrated();
+        assertEq(_legacyWithdrawalsHash(), historical);
+    }
+
+    function _legacyWithdrawalsHash() private view returns (bytes32) {
+        return keccak256(abi.encode(
+            STAKING.getUserPendingUndelegations(address(SLP0)),
+            STAKING.getUserPendingUndelegations(address(SLP1))
+        ));
     }
 
     function test_MatureHistoricalWithdrawalAfterFullBatch() public {
@@ -238,10 +350,7 @@ contract SlpMigrationMainnetTest is Test {
         assertEq(SLP0.totalUnbonded(), beforeUnbonded);
 
         uint256 snapshot = vm.snapshotState();
-        vm.expectEmit(true, true, true, true, address(SLP0));
-        emit SlpPharosProxy.Unbonded(KEEPER, PARTIAL_POOL, 1, 2166);
-        vm.prank(KEEPER);
-        SLP0.unbond(PARTIAL_POOL, 1);
+        _queueChecked(1, false);
         assertEq(SLP0.totalUnbonded(), beforeUnbonded + 1);
         assertEq(STAKING.getDelegator(PARTIAL_POOL, address(SLP0)).stake, PARTIAL_STAKE - 1);
         assertTrue(vm.revertToStateAndDelete(snapshot));
@@ -270,10 +379,7 @@ contract SlpMigrationMainnetTest is Test {
         uint256 beforeUnbonded = SLP0.totalUnbonded();
         bytes32 rewardState = _rewardState();
 
-        vm.expectEmit(true, true, true, true, address(SLP0));
-        emit SlpPharosProxy.Unbonded(KEEPER, PARTIAL_POOL, queued, 2081);
-        vm.prank(KEEPER);
-        SLP0.unbond(PARTIAL_POOL, amount);
+        uint256 expectedUnlock = _queueChecked(amount, false);
 
         uint256[] memory ids = _ids(SLP0, PARTIAL_POOL);
         assertEq(ids.length, 1);
@@ -282,15 +388,18 @@ contract SlpMigrationMainnetTest is Test {
         assertEq(actual, queued);
         assertEq(principal, amount);
         assertEq(reward, expectedReward);
-        assertEq(epoch, 2081);
+        assertEq(epoch, expectedUnlock);
         assertTrue(active);
         assertEq(SLP0.totalUnbonded(), beforeUnbonded + queued);
+        _setNativeEpoch(epoch - 1);
+        _expectNoClaim(PARTIAL_POOL);
         _setNativeEpoch(epoch);
         uint256 cash = address(SLP0).balance;
         vm.prank(KEEPER);
         SLP0.claim(PARTIAL_POOL);
         // A regular EVM fork observes the principal transfer, independently of node minting.
         assertEq(address(SLP0).balance - cash, principal);
+        assertEq(SLP0.totalUnbonded(), beforeUnbonded + queued);
         assertEq(_ids(SLP0, PARTIAL_POOL).length, 0);
         assertEq(_rewardState(), rewardState);
         vm.prank(KEEPER);
@@ -329,19 +438,17 @@ contract SlpMigrationMainnetTest is Test {
         uint256 beforeUnbonded = SLP0.totalUnbonded();
         uint256 cash = address(SLP0).balance;
 
-        vm.prank(KEEPER);
-        SLP0.unbond(PARTIAL_POOL, 100 ether);
+        uint256 first = _queueChecked(100 ether, false);
         _expectNoClaim(PARTIAL_POOL);
-        _setNativeEpoch(2083);
+        _setNativeEpoch(V5.currentEpoch() + 1);
 
-        vm.prank(KEEPER);
-        SLP0.unbond(PARTIAL_POOL, 200 ether);
-        vm.prank(KEEPER);
-        SLP0.unbond(PARTIAL_POOL);
+        uint256 second = _queueChecked(200 ether, false);
+        assertEq(second, first + 1);
+        assertEq(_queueChecked(PARTIAL_STAKE - 300 ether, true), second);
         assertEq(_ids(SLP0, PARTIAL_POOL).length, 3);
         assertEq(SLP0.totalUnbonded(), beforeUnbonded + PARTIAL_STAKE);
 
-        _setNativeEpoch(2166);
+        _setNativeEpoch(first);
         bytes32[] memory pools = new bytes32[](2);
         pools[0] = PARTIAL_POOL;
         pools[1] = MATURE_POOL;
@@ -357,7 +464,7 @@ contract SlpMigrationMainnetTest is Test {
         assertEq(_ids(SLP0, PARTIAL_POOL).length, 2);
         _expectNoClaim(PARTIAL_POOL);
 
-        _setNativeEpoch(2167);
+        _setNativeEpoch(second);
         bytes32[] memory onePool = new bytes32[](1);
         onePool[0] = PARTIAL_POOL;
         vm.prank(KEEPER);
@@ -366,6 +473,28 @@ contract SlpMigrationMainnetTest is Test {
         assertEq(_ids(SLP0, PARTIAL_POOL).length, 0);
         _expectNoClaim(PARTIAL_POOL);
         assertEq(_rewardState(), rewardState);
+    }
+
+    function test_C09_PriorUnlockSurvivesShorterConfiguredWindow() public {
+        assertEq(block.number, 23_913_556);
+        _upgradeCandidate();
+        uint256 first = _queueChecked(100 ether, false);
+        uint256 id = _ids(SLP0, PARTIAL_POOL)[0];
+        bytes32 initial = _requestHash(V5, PARTIAL_POOL, address(SLP0), id);
+
+        // Simulate a native configuration checkpoint on the local fork.
+        IWithdrawalConfig config = V5.cfg();
+        string[] memory keys = new string[](1);
+        string[] memory values = new string[](1);
+        keys[0] = "staking.delegation_withdraw_effective_epoch";
+        values[0] = "1";
+        vm.prank(address(STAKING));
+        config.setConfig(keys, values);
+        vm.roll(block.number + 1);
+        assertEq(config.getConfig(keys[0]), "1");
+        assertLt(V5.currentEpoch() + 1, first);
+        assertEq(_queueChecked(200 ether, false), first);
+        assertEq(_requestHash(V5, PARTIAL_POOL, address(SLP0), id), initial);
     }
 
     function test_C09_PauseGovernanceRecoveryAndRemovedPool() public {
@@ -447,6 +576,7 @@ contract SlpMigrationMainnetTest is Test {
             amounts[i] = 1 ether;
         }
         uint256 beforeUnbonded = SLP0.totalUnbonded();
+        uint256 unlock = _historicalUnlock();
         for (uint256 i; i < 8; ++i) {
             vm.prank(KEEPER);
             SLP0.batchUnbond(pools, amounts);
@@ -456,7 +586,7 @@ contract SlpMigrationMainnetTest is Test {
         assertEq(_ids(SLP0, PARTIAL_POOL).length, 64);
         assertEq(SLP0.totalUnbonded(), beforeUnbonded + 64 ether);
 
-        _setNativeEpoch(2166);
+        _setNativeEpoch(unlock);
         _expectPartialRevert(1 ether, "Withdrawal queue is full");
         uint256 cash = address(SLP0).balance;
         bytes32 rewardState = _rewardState();
@@ -470,8 +600,6 @@ contract SlpMigrationMainnetTest is Test {
     }
 
     function _upgradeCandidate() private {
-        assertEq(address(STAKING).codehash, 0xa556a9adc47326095f40ba388c70d3533ac9f422f83fcebebc067c72df73aecf);
-        assertEq(STAKING.getImplAddress().codehash, 0x8f807b31ca48defccd344366937d21f3bd111dff67ac2d072367e4c5dc8e4d00);
         if (block.number == 23_913_556) _reconcileLegacyRewards();
         _assertRewardCountersReconciled();
         Batch memory batch = _upgradeBatch(GUARDIAN);
@@ -524,6 +652,60 @@ contract SlpMigrationMainnetTest is Test {
         return V5.getActiveWithdrawalRequestIdsV5(pool, address(slp));
     }
 
+    // Historical runtime authenticated in setUp: E + configured window, floored by outstanding requests.
+    function _historicalUnlock() private view returns (uint256 unlock) {
+        string memory configured = V5.cfg().getConfig("staking.delegation_withdraw_effective_epoch");
+        uint256 window = bytes(configured).length == 0 ? V5.DEFAULT_WITHDRAW_WINDOW() : vm.parseUint(configured);
+        unlock = V5.currentEpoch() + window;
+        uint256[] memory ids = _ids(SLP0, PARTIAL_POOL);
+        for (uint256 i; i < ids.length; ++i) {
+            (,,, uint256 prior, bool exists) = V5.getWithdrawalRequestV5(PARTIAL_POOL, address(SLP0), ids[i]);
+            assertTrue(exists);
+            if (prior > unlock) unlock = prior;
+        }
+    }
+
+    function _queueChecked(uint256 stake, bool full) private returns (uint256 unlock) {
+        uint256 expected = _historicalUnlock();
+        uint256 trial = vm.snapshotState();
+        vm.prank(address(SLP0));
+        uint256 amount;
+        if (full) (amount, unlock) = STAKING.undelegate(PARTIAL_POOL);
+        else (amount, unlock) = STAKING.undelegatePartial(PARTIAL_POOL, stake);
+        assertEq(unlock, expected);
+        assertTrue(vm.revertToStateAndDelete(trial));
+
+        uint256 beforeUnbonded = SLP0.totalUnbonded();
+        vm.recordLogs();
+        vm.expectEmit(true, true, true, true, address(SLP0));
+        emit SlpPharosProxy.Unbonded(KEEPER, PARTIAL_POOL, amount, unlock);
+        vm.prank(KEEPER);
+        if (full) SLP0.unbond(PARTIAL_POOL);
+        else SLP0.unbond(PARTIAL_POOL, stake);
+        _checkNativeQueue(vm.getRecordedLogs(), stake, amount, unlock);
+        assertEq(SLP0.totalUnbonded(), beforeUnbonded + amount);
+    }
+
+    function _checkNativeQueue(Vm.Log[] memory logs, uint256 stake, uint256 amount, uint256 unlock) private view {
+        uint256 matches;
+        for (uint256 i; i < logs.length; ++i) {
+            Vm.Log memory entry = logs[i];
+            if (entry.emitter != address(STAKING) || entry.topics[0] != QUEUED) continue;
+            ++matches;
+            assertEq(entry.topics.length, 4);
+            assertEq(entry.topics[1], _word(address(SLP0)));
+            assertEq(entry.topics[2], PARTIAL_POOL);
+            (uint256 total, uint256 principal, uint256 reward, uint256 epoch, bool exists) =
+                V5.getWithdrawalRequestV5(PARTIAL_POOL, address(SLP0), uint256(entry.topics[3]));
+            assertTrue(exists);
+            assertEq(total, amount);
+            assertEq(total, principal + reward);
+            assertEq(epoch, unlock);
+            assertEq(entry.data, abi.encode(stake, amount, principal, reward, unlock));
+        }
+        assertEq(matches, 1);
+    }
+
     function _expectPartialRevert(uint256 amount, string memory reason) private {
         vm.prank(KEEPER);
         vm.expectRevert(bytes(reason));
@@ -537,8 +719,10 @@ contract SlpMigrationMainnetTest is Test {
     }
 
     function _rewardState() private view returns (bytes32) {
+        ISlpOracleForkView oracle = ISlpOracleForkView(VAULT.getVTokenOracle());
+        (uint256 tokens, uint256 shares) = oracle.poolInfo(VAULT.getWPROS());
         return keccak256(abi.encode(
-            SLP0.totalRewardClaimed(), SLP0.totalRewardTransferred(),
+            tokens, shares, STPROS.totalSupply(), SLP0.totalRewardClaimed(), SLP0.totalRewardTransferred(),
             SLP1.totalRewardClaimed(), SLP1.totalRewardTransferred(), VAULT.pendingReportableRewards(),
             ISlpOracleForkView(VAULT.getVTokenOracle()).lastUpdateAt(VAULT.getWPROS())
         ));
@@ -585,6 +769,42 @@ contract SlpMigrationMainnetTest is Test {
         for (uint256 i; i < pools.length; ++i) {
             nativeState = keccak256(abi.encode(nativeState, staking.getDelegator(pools[i], proxy)));
         }
+        IStakingV5ForkView query = IStakingV5ForkView(address(staking));
+        bytes32[] memory exiting = _withdrawalPools(query, proxy);
+        for (uint256 i; i < exiting.length; ++i) {
+            bytes32 pool = exiting[i];
+            uint256[] memory ids = Arrays.sort(query.getActiveWithdrawalRequestIdsV5(pool, proxy));
+            assertGt(ids.length, 0);
+            for (uint256 j; j < ids.length; ++j) {
+                if (j > 0) assertGt(ids[j], ids[j - 1]);
+                nativeState = keccak256(abi.encode(nativeState, _requestHash(query, pool, proxy, ids[j])));
+            }
+        }
+    }
+
+    function _requestHash(IStakingV5ForkView query, bytes32 pool, address proxy, uint256 id) private view returns (bytes32) {
+        (uint256 amount, uint256 principal, uint256 reward, uint256 unlock, bool exists) =
+            query.getWithdrawalRequestV5(pool, proxy, id);
+        assertTrue(exists);
+        assertEq(amount, principal + reward);
+        return keccak256(abi.encode(proxy, pool, id, amount, principal, reward, unlock, exists));
+    }
+
+    function _withdrawalPools(IStakingV5ForkView query, address proxy) private view returns (bytes32[] memory pools) {
+        uint256 cursor;
+        do {
+            (bytes32[] memory page, uint256 next, uint256 total) = query.getUserActiveWithdrawalPoolsV5(proxy, cursor, 1);
+            if (cursor == 0) pools = new bytes32[](total);
+            assertEq(total, pools.length);
+            assertEq(next, cursor + page.length);
+            assertLe(page.length, 1);
+            assertLe(next, total);
+            if (cursor < total) assertGt(next, cursor);
+            for (uint256 i; i < page.length; ++i) pools[cursor + i] = page[i];
+            cursor = next;
+        } while (cursor < pools.length);
+        Arrays.sort(pools);
+        for (uint256 i = 1; i < pools.length; ++i) assertNotEq(pools[i], pools[i - 1]);
     }
 
     function _roles(address proxy) private view returns (bytes32) {
@@ -632,7 +852,7 @@ contract SlpMigrationMainnetTest is Test {
     }
 
     function _execute(Batch memory batch) private {
-        vm.prank(EXECUTOR);
+        vm.prank(block.number == LEGACY_PIN ? GOVERNANCE_SAFE : EXECUTOR);
         TIMELOCK.executeBatch(batch.targets, batch.values, batch.calls, 0, batch.salt);
     }
 

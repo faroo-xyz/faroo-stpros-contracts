@@ -222,28 +222,47 @@ def payment_evidence(inv, result, receipts, traces):
             'status': 'PASS' if result.get('collectionComplete') and not missing and result.get('deploymentIdentity', {}).get(st, {}).get('status') == 'PASS' and not any(e['log']['address'].lower() == st for e in result.get('unknownEvents', [])) else 'UNVERIFIED'}
 
 
-def provisional_coverage(custody, external, state):
+def withdrawal_totals(position):
+    legacy = position.get('pendingUndelegations')
+    v5 = position.get('pendingWithdrawalsV5')
+    if legacy is None or v5 is None:
+        return None
+    outstanding = [r for r in legacy if not r['processed']] + v5
+    return tuple(sum(r[key] for r in outstanding) for key in ('amount', 'principalAmount', 'rewardAmount'))
+
+
+def provisional_coverage(custody, external, state, expected_slps=None):
     """Expose assumptions and distinct buckets; never promote provisional source ABI to solvency proof."""
     cash = sum(r.get('native', 0) + r.get('WPROS', 0) for r in custody.values()
                if 'ProxyAdmin' not in r.get('name', '') and r.get('name') != 'TimelockController')
     active = pending = exiting = principal = unclaimed = 0
+    exit_principal = exit_rewards = 0
+    withdrawals_complete = bool(external.get('positions')) and external.get('withdrawalCoverageComplete') is True
+    if expected_slps is not None and set(expected_slps) != set(external.get('positions', {})):
+        withdrawals_complete = False
     for position in external.get('positions', {}).values():
         for row in position.get('pools', []):
             active += row['activeStakeIncludingCompoundedRewards']
             pending += row['pendingStakeIncludingCompoundedRewards']
             principal += row['principalStake']
             unclaimed += row.get('unclaimedRewards') or 0
-        for row in position.get('pendingUndelegations', []):
-            if not row['processed']:
-                exiting += row['amount']
-                principal += row['principalAmount']
+        totals = withdrawal_totals(position)
+        if totals is None:
+            withdrawals_complete = False
+        else:
+            exiting += totals[0]
+            exit_principal += totals[1]
+            exit_rewards += totals[2]
     liability = state.get('T', 0) + state.get('queued', 0) - state.get('completed', 0)
-    observed = bool(external.get('positions')) and bool(custody) and not external.get('errors')
+    observed = bool(external.get('positions')) and bool(custody) and withdrawals_complete and not external.get('errors')
     return {'status': 'UNVERIFIED', 'cash': cash if custody else None,
             'activeStakeIncludingCompoundedRewards': active if observed else None,
             'pendingStakeIncludingCompoundedRewards': pending if observed else None,
-            'unbondingOrClaimableIncludingRewards': exiting if observed else None,
-            'principalMemoOnlyNotAddedAgain': principal if observed else None,
+            'unbondingOrClaimableIncludingRewards': exiting if withdrawals_complete else None,
+            'unbondingPrincipal': exit_principal if withdrawals_complete else None,
+            'unbondingRewards': exit_rewards if withdrawals_complete else None,
+            'withdrawalCoverageComplete': withdrawals_complete,
+            'principalMemoOnlyNotAddedAgain': principal + exit_principal if observed else None,
             'unclaimedRewardsMemoOnlyNotAdded': unclaimed if observed else None,
             'oracleAssetsPlusUnpaidLiability': liability if 'T' in state else None,
             'provisionalGrossAssets': cash + active + pending + exiting if observed else None,

@@ -16,7 +16,7 @@ from .replay import replay, finding
 from .assets import assess, payment_evidence, provisional_coverage
 from .external import observe, observe_proxy_slots, verify_fixed_contracts, discover_proxy_admin_history
 from . import governance, conversion, rewards, incremental
-from .external import authenticate_incremental, bound_inventory
+from .external import authenticate_incremental, bound_inventory, slps
 
 DEFAULT_ROOT = '/Volumes/project/tmp/stpros-mainnet-reconciliation'
 
@@ -130,7 +130,13 @@ def _offline(store, inv, blocker=None):
                 'RewardsVault inflows lack matching SLP and underlying Staking reward events. Investigate donations, principal routing, unsupported ABI or missing provenance before calling these funds yield.',
                 actual=ledger['unclassifiedInflow'], evidence=ledger['entries'], contract=address))
 
-    result['economicCoverage'] = provisional_coverage(result.get('cashObservations', {}), result['externalState'], states)
+    result['economicCoverage'] = provisional_coverage(result.get('cashObservations', {}), result['externalState'], states, slps(inv))
+    if plan:
+        withdrawal_coverage = result['economicCoverage']['withdrawalCoverageComplete']
+        result['withdrawalCoverageComplete'] = withdrawal_coverage
+        result['requiredEvidenceComplete'] = result.get('requiredEvidenceComplete', True) and withdrawal_coverage
+        result['checks'].append(finding('staking-withdrawal-coverage', 'PASS' if withdrawal_coverage else 'UNVERIFIED',
+            'Every tracked SLP requires complete Legacy and version-appropriate V5 withdrawal observations at the snapshot.'))
     governance_state = store.get('cache/snapshots/governance-state.json', {})
     result['governanceState'] = governance_state if governance_state.get('snapshot') == snap else {}
     verified_governance = {a for a, r in identities.items() if r['status'] == 'PASS'}
@@ -454,7 +460,7 @@ def main(argv=None):
                     result = replay(collector.inv, logs, plan['snapshot'], complete=complete, identities=identities, headers=collector.headers)
                     collector.states(plan['snapshot'], result)
                     observe_proxy_slots(collector, plan['snapshot'])
-                    observe(collector, plan['snapshot'], logs)
+                    withdrawals = observe(collector, plan['snapshot'], logs)
                     verify_fixed_contracts(collector, plan['snapshot'])
                     if discover_proxy_admin_history(collector, plan):
                         logs, _, complete = cached_logs(store, plan)
@@ -472,6 +478,8 @@ def main(argv=None):
                     if collector.boundary:
                         collector.check_snapshot(collector.boundary['snapshot'])
                     inv = collector.inv
+                    if not withdrawals['withdrawalCoverageComplete']:
+                        raise EvidenceError('Required native withdrawal evidence incomplete; resume pending snapshot')
                     store.put('checkpoints/collection-finished.json', {'snapshot': plan['snapshot'], 'complete': complete})
             if args.command == 'reconcile':
                 # Preserve prior execution blocker for deterministic offline reproduction.
@@ -499,7 +507,12 @@ def main(argv=None):
                 store.put('checkpoints/execution.json', {'blocker': blocker})
         print(json.dumps({'report': str(out / 'RECONCILIATION-REPORT.md'),
                           'blocker': blocker, 'logs': result['collectedLogs'], 'usage': result['rpcUsage']}, sort_keys=True))
-        return 2 if blocker or result.get('executionBlocker') or result.get('requiredEvidenceComplete') is False or (args.command == 'all' and not result.get('collectionComplete')) else 0
+        if args.command in ('plan', 'sync'):
+            evidence_missing = bool(result.get('transactionEvidence')) and not (
+                result['transactionEvidence']['requiredEvidenceComplete'] and result['rewardEvidence'].get('requiredEvidenceComplete'))
+        else:
+            evidence_missing = result.get('requiredEvidenceComplete') is False
+        return 2 if blocker or result.get('executionBlocker') or evidence_missing or (args.command == 'all' and not result.get('collectionComplete')) else 0
 
 
 if __name__ == '__main__':

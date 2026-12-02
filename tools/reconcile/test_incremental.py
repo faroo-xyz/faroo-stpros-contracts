@@ -192,7 +192,7 @@ class IncrementalTests(unittest.TestCase):
 
     def test_prepared_publication_recovers_after_interrupt(self):
         c = self.collector(); plan = self.advance(c); c.sync(plan)
-        result = dict(self.result, snapshot=plan['snapshot'])
+        result = dict(self.result, snapshot=plan['snapshot'], withdrawalCoverageComplete=True)
         source = self.store.root / 'output/reconciliation/attempts/new'
         write(source / 'RECONCILIATION-RESULTS.json', result)
         destination = incremental.report_dir(self.store, plan['snapshot'])
@@ -207,7 +207,7 @@ class IncrementalTests(unittest.TestCase):
     def test_no_new_snapshot_keeps_original_comparison_boundary(self):
         c = self.collector(); plan = self.advance(c); c.sync(plan)
         source = self.store.root / 'output/reconciliation/attempts/new'
-        result = dict(self.result, snapshot=plan['snapshot'])
+        result = dict(self.result, snapshot=plan['snapshot'], withdrawalCoverageComplete=True)
         write(source / 'RECONCILIATION-RESULTS.json', result)
         incremental.commit_snapshot(self.store, plan, result, source)
         unchanged = self.advance(self.collector())
@@ -378,6 +378,9 @@ class ExistingCacheTests(unittest.TestCase):
         for scope in plan['scopes']:
             store.chunk(scope['id'], scope['start'], old['number'], old, [], {str(old['number']): old['hash']})
         store.put('cache/snapshots/final-anchor-verification.json', {'snapshot': old, 'chainId': 1672, 'status': 'MATCH'})
+        from .external import slps
+        store.put('cache/snapshots/external-state.json', {'snapshot': old, 'withdrawalCoverageComplete': True,
+                  'positions': {address: {'pendingUndelegations': [], 'pendingWithdrawalsV5': []} for address in slps(inv)}})
         result = offline(store, inv)
         self.assertIsNone(result['executionBlocker'])
         self.assertTrue(result['collectionComplete'])
@@ -462,8 +465,16 @@ class ExistingCacheTests(unittest.TestCase):
                 published = incremental.report_dir(store, advanced['snapshot']) / 'RECONCILIATION-RESULTS.json'
                 self.assertFalse(published.exists())
 
+                withdrawals_available = False
+
                 def full_transport(method, params):
-                    if method == 'eth_call': raise RpcError('unsupported')
+                    if method == 'eth_call':
+                        sig = params[0]['data'][:10]
+                        if sig == abi.calldata('getUserPendingUndelegations(address)')[:10]:
+                            return '0x' + abi.enc_word(32) + abi.enc_word(0)
+                        if withdrawals_available and sig == abi.calldata('getUserActiveWithdrawalPoolsV5(address,uint256,uint256)')[:10]:
+                            return '0x' + abi.enc_word(96) + abi.enc_word(0) * 3
+                        raise RpcError('unsupported')
                     if method == 'eth_getCode': return '0x'
                     if method == 'eth_getStorageAt': return '0x' + '00'*32
                     if method == 'eth_getBalance': return '0x0'
@@ -496,6 +507,15 @@ class ExistingCacheTests(unittest.TestCase):
                         self.assertEqual(attempt['transactionEvidence']['missingRequiredTraces'], [tx])
                         self.assertFalse(published.exists())
                         self.assertEqual(incremental.load_boundary(store)['snapshot'], old)
+                    self.assertEqual(main(['all','--advance','--data-dir',temp]), 2)
+                    attempt = read(path)
+                    self.assertTrue(attempt['transactionEvidence']['requiredEvidenceComplete'])
+                    self.assertFalse(attempt['withdrawalCoverageComplete'])
+                    self.assertFalse(attempt['requiredEvidenceComplete'])
+                    self.assertFalse(published.exists())
+                    self.assertEqual(incremental.load_boundary(store)['snapshot'], old)
+                    self.assertEqual(main(['reconcile','--data-dir',temp]), 2)
+                    withdrawals_available = True
                     self.assertEqual(main(['all','--advance','--data-dir',temp]), 0)
                 self.assertFalse(any(m in ('eth_getLogs','eth_blockNumber') or (m == 'eth_getBlockByNumber' and p[0] == 'finalized') for m,p in calls))
                 self.assertEqual([m for m,p in calls if m.startswith('eth_getTransaction') or m == 'debug_traceTransaction'],
@@ -503,6 +523,9 @@ class ExistingCacheTests(unittest.TestCase):
                 completed = read(published)
                 self.assertTrue(completed['collectionComplete'])
                 self.assertTrue(completed['requiredEvidenceComplete'])
+                self.assertTrue(completed['withdrawalCoverageComplete'])
+                for pos in completed['incrementalSummary']['stakingObservations'].values():
+                    self.assertEqual(pos['unbondingOrClaimableIncludingRewards']['raw'], 0)
                 self.assertEqual(completed['rewardProvenance']['status'], 'UNVERIFIED')
                 self.assertTrue(all(r['status'] == 'UNVERIFIED' for r in completed['checks'] if r['id'].startswith('external-runtime-')))
                 self.assertEqual(incremental.load_boundary(store)['snapshot'], snapshot(end))

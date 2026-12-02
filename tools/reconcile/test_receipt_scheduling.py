@@ -280,7 +280,13 @@ class PendingCacheIntegrationTests(unittest.TestCase):
                 if method=='eth_getCode':return '0x'
                 if method=='eth_getStorageAt':return '0x'+'00'*32
                 if method=='eth_getBalance':return '0x0'
-                if method=='eth_call':raise RpcError('unsupported')
+                if method=='eth_call':
+                    sig=params[0]['data'][:10]
+                    if sig==abi.calldata('getUserPendingUndelegations(address)')[:10]:
+                        return '0x'+abi.enc_word(32)+abi.enc_word(0)
+                    if sig==abi.calldata('getUserActiveWithdrawalPoolsV5(address,uint256,uint256)')[:10]:
+                        return '0x'+abi.enc_word(96)+abi.enc_word(0)*3
+                    raise RpcError('unsupported')
                 raise AssertionError('Historical log download or snapshot advance: '+method)
             runs=[]
             def client(s,budget,interval,**kwargs):

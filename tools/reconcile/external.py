@@ -1,7 +1,8 @@
 """Provisional external observations; successful ABI calls are NOT code/source attestation.
 
-Schema source: PharosNetwork/contracts 003d086e4746eec1d7f5ea9b9663b0c151cefc37,
+Legacy schema source: PharosNetwork/contracts 003d086e4746eec1d7f5ea9b9663b0c151cefc37,
 IStaking.sol Git blob e01382dc7459b79cb22c983ce7fb2c8892351391.
+V5 withdrawals use the native active-pool, request-ID and request-detail views.
 """
 from tools.lib import abi
 from tools.lib.keccak import keccak256
@@ -25,19 +26,129 @@ def slps(inv):
     return [addr for addr, t in inv['targets'].items() if t['name'].startswith('SlpPharosProxy')]
 
 
+# Pacific switched from this V4 implementation to V5 at block 21,482,740.
+FIRST_V5_BLOCK = 21_482_740
+V4_IMPLEMENTATION = '0x874e39d44a2b3da5697decd9d44a2416ad8004d5'
+V4_RUNTIMES = {
+    STAKING: '0xa556a9adc47326095f40ba388c70d3533ac9f422f83fcebebc067c72df73aecf',
+    V4_IMPLEMENTATION: '0x92dbbfa47c0b9d34fc536bdc7413bf51bb685dafb443545d5ef2c87a199a6621',
+}
+
+
+def _authenticated_v4(collector, block, impl_word):
+    if block >= FIRST_V5_BLOCK or impl_word != '0x' + abi.enc_word(V4_IMPLEMENTATION):
+        return False
+    if number(collector.rpc.call('eth_chainId', [])) != 1672:
+        raise EvidenceError('wrong chain for historical Pacific V4 withdrawals')
+    for address, expected in V4_RUNTIMES.items():
+        code = collector.rpc.call('eth_getCode', [address, hex(block)])
+        if keccak256(bytes.fromhex(code.removeprefix('0x'))) != expected:
+            raise EvidenceError('historical Pacific V4 runtime mismatch')
+    return True
+
+
+def _legacy_withdrawals(read, user, epoch):
+    fields = ['delegator', 'poolId', 'amount', 'unlockEpoch', 'pendingWithdrawWindow',
+              'processed', 'principalAmount', 'rewardAmount']
+    # Preserve the historical integer representation of addresses, pool IDs and flags.
+    schema = {'type': 'tuple[]', 'components': [{'type': 'uint256'} for _ in fields]}
+    tuples, = read('getUserPendingUndelegations(address)', [user], [schema])
+    rows = []
+    for values in tuples:
+        row = dict(zip(fields, values))
+        if row['delegator'] != int(user, 16) or row['processed'] not in (0, 1):
+            raise ValueError('invalid Legacy withdrawal identity or processed flag')
+        if not row['processed'] and row['amount'] != row['principalAmount'] + row['rewardAmount']:
+            raise ValueError('Legacy withdrawal amount differs from principal plus reward')
+        row['maturedAtSnapshotEpoch'] = epoch >= row['unlockEpoch'] if epoch is not None else None
+        rows.append(row)
+    return rows
+
+
+def _withdrawals_v5(read, user, epoch):
+    """The active withdrawal index includes pools whose active stake is already zero."""
+    limit = 64
+    cursor = 0
+    expected_total = None
+    pools = set()
+    while True:
+        page, next_cursor, total = read('getUserActiveWithdrawalPoolsV5(address,uint256,uint256)',
+                                        [user, cursor, limit], ['bytes32[]', 'uint256', 'uint256'])
+        if (expected_total is not None and total != expected_total or len(page) > limit or
+                next_cursor != cursor + len(page) or next_cursor > total or not page and cursor != total):
+            raise ValueError('inconsistent V5 pool pagination')
+        expected_total = total
+        pools.update(page)
+        if len(pools) != next_cursor:
+            raise ValueError('duplicate V5 pool in withdrawal index')
+        if next_cursor == total:
+            break
+        cursor = next_cursor
+
+    rows = []
+    for pool in sorted(pools):
+        ids, = read('getActiveWithdrawalRequestIdsV5(bytes32,address)', [pool, user], ['uint256[]'])
+        if not ids:
+            raise ValueError('active V5 withdrawal pool has no request IDs')
+        for request_id in sorted(set(ids)):
+            amount, principal, reward, unlock, exists = read(
+                'getWithdrawalRequestV5(bytes32,address,uint256)', [pool, user, request_id],
+                ['uint256', 'uint256', 'uint256', 'uint256', 'bool'])
+            if not exists or amount != principal + reward:
+                raise ValueError('active V5 request missing or amount differs from principal plus reward')
+            rows.append({'poolId': pool, 'requestId': request_id, 'amount': amount, 'principalAmount': principal,
+                         'rewardAmount': reward, 'unlockEpoch': unlock, 'exists': exists,
+                         'maturedAtSnapshotEpoch': epoch >= unlock if epoch is not None else None})
+    return rows
+
+
 def observe(collector, snap, logs):
     store, inv = collector.store, collector.inv
     out = store.get('cache/snapshots/external-state.json', {})
     if out.get('snapshot') != snap:
         out = {'snapshot': snap, 'source': SOURCE, 'status': 'UNVERIFIED', 'reads': {}, 'positions': {}, 'roles': {}, 'errors': {}}
     block = snap['number']
+    collector.check_snapshot(snap)
+    out['withdrawalCoverageComplete'] = False
+    out['positions'] = {}
+    store.put('cache/snapshots/external-state.json', out)
+    withdrawal_reads = out.setdefault('withdrawalReads', {})
+    positions = {}
 
-    def call(addr, sig, args=()):
+    def read_withdrawal(sig, args, types):
+        key = STAKING + ':' + sig + ':' + ','.join(str(arg) for arg in args)
+        raw = withdrawal_reads.get(key)
+        if raw is None:
+            raw = collector.call(STAKING, sig, args, block)
+        schema = [{'type': t} if isinstance(t, str) else t for t in types]
+        values = abi.decode_parameters(schema, raw)
+        if abi.encode_parameters(schema, values).lower() != raw.lower():
+            raise ValueError('noncanonical withdrawal ABI response')
+        if key not in withdrawal_reads:
+            # Checkpoint hash-checked reads so a tight RPC budget can resume mid-page.
+            collector.check_snapshot(snap)
+            withdrawal_reads[key] = raw
+            if sig == 'getUserPendingUndelegations(address)':
+                out['reads'][key] = raw  # Preserve the historical raw evidence key.
+            out['errors'].pop(key, None)
+            store.put('cache/snapshots/external-state.json', out)
+        return values
+
+    def withdrawal_error(key, user, error):
+        out['errors'][key] = str(error)
+        if isinstance(error, ValueError):
+            # Retry inconsistent provider responses without discarding other SLPs' progress.
+            for read_key in list(withdrawal_reads):
+                if user in read_key.rsplit(':', 1)[1].split(','):
+                    del withdrawal_reads[read_key]
+
+    def call(addr, sig, args=(), fresh=False):
         key = addr + ':' + sig + ':' + ','.join(str(x) for x in args)
-        if key in out['reads']:
+        if not fresh and key in out['reads']:
             return out['reads'][key]
         try:
             value = collector.call(addr, sig, args, block)
+            out['errors'].pop(key, None)
             out['reads'][key] = value
             store.put('cache/snapshots/external-state.json', out)
             return value
@@ -55,10 +166,35 @@ def observe(collector, snap, logs):
         raise EvidenceError('staking pool discovery exceeds bounded 512 pools')
     current_epoch_raw = call(STAKING, 'getBlockchainInfo()')
     epoch = abi.dec_uint(current_epoch_raw) if current_epoch_raw else None
-    out['stakingImplementation'] = call(STAKING, 'getImplAddress()')
+    out['stakingImplementation'] = call(STAKING, 'getImplAddress()', fresh=block < FIRST_V5_BLOCK)
+    legacy_only = _authenticated_v4(collector, block, out['stakingImplementation'])
+    out['withdrawalQueues'] = 'LEGACY_ONLY_AUTHENTICATED_V4' if legacy_only else 'LEGACY_AND_V5'
     for addr in slps(inv):
+        legacy_key = addr + ':pending'
+        v5_key = addr + ':withdrawalsV5'
+        pending_rows = v5_rows = None
+        try:
+            pending_rows = _legacy_withdrawals(read_withdrawal, addr, epoch)
+            out['errors'].pop(legacy_key, None)
+        except (RpcError, ValueError) as exc:
+            withdrawal_error(legacy_key, addr, exc)
+        try:
+            v5_rows = [] if legacy_only else _withdrawals_v5(read_withdrawal, addr, epoch)
+            out['errors'].pop(v5_key, None)
+        except (RpcError, ValueError) as exc:
+            withdrawal_error(v5_key, addr, exc)
+        principal = None
+        if pending_rows is not None and v5_rows is not None:
+            principal = (sum(r['principalAmount'] for r in pending_rows if not r['processed']) +
+                         sum(r['principalAmount'] for r in v5_rows))
+        positions[addr] = {'pools': [], 'pendingUndelegations': pending_rows, 'pendingWithdrawalsV5': v5_rows,
+            'principalNotUnbonding': None,
+            'principalUnbondingOrClaimable': principal,
+            'classification': 'PROVISIONAL; principalStake and pendingWithdrawStake are memos. Outstanding Legacy and V5 request amounts include their reward components.'}
         if inv['targets'][addr]['abiStatus'] == 'UNVERIFIED_IMPLEMENTATION':
+            out['errors'][addr + ':activePosition'] = 'UNVERIFIED_IMPLEMENTATION'
             continue
+        out['errors'].pop(addr + ':activePosition', None)
         pools = set(all_pools) | set(array(call(addr, 'registeredPools()')))
         for log in logs:
             if log['address'].lower() == addr and len(log['topics']) > 2:
@@ -90,20 +226,7 @@ def observe(collector, snap, logs):
             reward = call(STAKING, 'getDelegatorReward(bytes32,address)', [pool, addr])
             row['unclaimedRewards'] = abi.dec_uint(reward) if reward else None
             rows.append(row)
-        raw_pending = call(STAKING, 'getUserPendingUndelegations(address)', [addr])
-        pending = abi.dec_tuple_array(raw_pending) if raw_pending else None
-        pending_rows = []
-        for row in pending or []:
-            if len(row) != 8:
-                out['errors'][addr + ':pending'] = 'ABI_SHAPE_MISMATCH'
-                continue
-            d = dict(zip(['delegator', 'poolId', 'amount', 'unlockEpoch', 'pendingWithdrawWindow', 'processed', 'principalAmount', 'rewardAmount'], row))
-            d['maturedAtSnapshotEpoch'] = epoch >= d['unlockEpoch'] if epoch is not None else None
-            pending_rows.append(d)
-        out['positions'][addr] = {'pools': rows, 'pendingUndelegations': pending_rows,
-            'principalNotUnbonding': sum(r['principalStake'] for r in rows),
-            'principalUnbondingOrClaimable': sum(r['principalAmount'] for r in pending_rows if not r['processed']),
-            'classification': 'PROVISIONAL; principalStake already includes pending principal. Do not add it to active/pending stake totals. pendingWithdrawStake duplicates pendingUndelegations.'}
+        positions[addr].update(pools=rows, principalNotUnbonding=sum(r['principalStake'] for r in rows))
         call(addr, 'totalBonded()')
         call(addr, 'totalUnbonded()')
         call(addr, 'getBridgeVault()')
@@ -132,6 +255,10 @@ def observe(collector, snap, logs):
             call(addr, 'getSlpPharosProxy()')
             call(addr, 'getVTokenOracle()')
             call(addr, 'getWPROS()')
+    collector.check_snapshot(snap)
+    out['positions'] = positions
+    out['withdrawalCoverageComplete'] = bool(positions) and len(positions) == len(slps(inv)) and all(
+        p['pendingUndelegations'] is not None and p['pendingWithdrawalsV5'] is not None for p in positions.values())
     store.put('cache/snapshots/external-state.json', out)
     return out
 
