@@ -17,21 +17,25 @@ returns them, who can change them and what they mean. Other documents link here 
 
 ## Oracle and yield reporting
 
-Oracle `0x051713fd66845a13bf23baca008c5c22c27ccb58`.
+Oracle `0x051713fd66845a13bf23baca008c5c22c27ccb58`. The mutable Oracle reporting values below were refreshed
+at finalized Pacific block **24,599,892** (2026-12-02). The other dated snapshots retain their original block
+contexts. The [SLP V2 and APR proposal](../governance/mainnet/20261202-slp-v2-apr30/README.md) would set the APR cap
+to 300,000 ppm on execution. The observed cap at the refreshed block was 500,000 ppm. See
+[Keeper report planning](SLP-STAKING.md#oracle-reporting) for the V1 and V2 reporting paths.
 
 | Parameter | Current value | Unit | Source (getter) | Mutable by (setter) | Notes |
 |---|---|---|---|---|---|
 | Expected gross APR | 10 % | — | Not on chain. Owner product decision of 2026-10-20 | — | Planning reference only. **Not a promised or guaranteed yield** |
-| Maximum reporting APR | 300,000 (30 %) | ppm | `maxAprPpm()` | Timelock: `setMaxAprPpm(uint256)`, at most `MAX_APR_PPM` | Ceiling on reported growth relative to `T` and elapsed time. **Not a yield** |
+| Maximum reporting APR | 500,000 (50 %) at the refreshed block | ppm | `maxAprPpm()` | Timelock: `setMaxAprPpm(uint256)`, at most `MAX_APR_PPM` | Ceiling on reported growth relative to `T` and elapsed time. **Not a yield** |
 | Hard APR ceiling | 500,000 (50 %) | ppm | `MAX_APR_PPM()` | Constant | Bounds `setMaxAprPpm` |
 | Absolute cap per report | 80,000 PROS (`80000000000000000000000`) | wei | `maxUpdateAmount()` | Timelock: `setUpdateLimits(maxUpdateAmount, updateInterval)` | Upper bound per report; 0 disables reporting. The APR allowance below is usually lower |
-| Minimum report interval | 72,000 (20 h) | seconds | `updateInterval()` | Timelock: `setUpdateLimits(...)`, at least 3,600 | A minimum. **Reports are not scheduled**; a longer gap is allowed |
+| Minimum report interval | 12,600 (3.5 h) at the refreshed block | seconds | `updateInterval()` | Timelock: `setUpdateLimits(...)`, at least 3,600 | A minimum. **Reports are not scheduled**; a longer gap is allowed |
 | Catch-up window | 604,800 (7 days) | seconds | `MAX_CATCH_UP()` | Constant | Elapsed time counted by the APR allowance is capped at 7 days |
 | Commission rate | 100,000 (10 %) | ppm | `commissionRatePpm()` | Timelock: `setCommissionConfig(account, ratePpm)`, at most 1,000,000 | Share of each accepted report, minted as stPROS. Deposits are not charged; any amount the Oracle accepts as a report is, including non-reward funds reported by mistake |
-| Commission recipient (Treasury) | `0x3754fd5ec997c07ca528bb0bdcb0b4f5b93605df` | address | `commissionAccount()` | Timelock: `setCommissionConfig(...)` | |
+| Commission recipient | `0x651940ebb947408151aa46d5e9677d583b757bbc` | address | `commissionAccount()` | Timelock: `setCommissionConfig(...)` | |
 | Reporter | `0xd0c44d3079e97ff285dd7a3e4e0246320a9487e5` (SlpPharosRewardsVault) | address | `slp()` | Timelock: `setSlp(address)` | The only account allowed to call `update` |
 | Registered vToken for WPROS | StPROS proxy | address | `tokenToVToken(WPROS)`, `vTokenAddresses(StPROS)` | Timelock: `setCommissionVToken`, `setVToken` | |
-| Last report time | 1,792,565,616 (2026-10-21 06:53:36 UTC) | Unix seconds | `lastUpdateAt(WPROS)` | Each accepted report | Set by the V4 migration. No yield report had been accepted since, as of block 20,815,667 |
+| Last report time | 1,796,168,763 (2026-12-01 23:46:03 UTC) | Unix seconds | `lastUpdateAt(WPROS)` | Each accepted report | Timestamp at the refreshed block |
 | Paused | no | — | `paused()` | Guardian or Timelock: `pause()`; Timelock only: `unpause()` | |
 
 **How much one report can add.** `maxAprPpm` is an annualized rate used to calculate the maximum amount of an
@@ -42,7 +46,7 @@ the amount and timing checks require
 amount `T`. Accepted reports increase `T`, so later allowances can compound. Deposits increase `T` and redemption
 requests decrease it, which also changes the allowance.
 
-With `T` ≈ 974,849 PROS at block 20,815,667:
+Historical example using `T` ≈ 974,849 PROS, a 300,000 ppm cap and a 20-hour interval at block 20,815,667:
 
 | Elapsed since last report | Allowance (≈) |
 |---|---|
@@ -105,7 +109,7 @@ for claims can.
 | BridgeVault registered vToken | StPROS (one registration) | `vTokenByAsset(WPROS)`, `vTokenAddressCount()` | Timelock: `setVToken(...)` | Unregistering StPROS stops claims |
 | BridgeVault paused | no | `paused()` | Guardian or Timelock / Timelock | Blocks claim payouts |
 | SlpDistributor keeper | `0x8736e68f37c1156e09445ac2d395a139e58fcab4` | `keeper()` | Timelock: `setKeeper(address)` | |
-| SlpDistributor whitelist | 4 entries (order as returned) | `getSlps()`, `slpCount()` | Timelock: `setSlps(address[], bool)` | Purpose of each entry: [SLP-STAKING.md](SLP-STAKING.md#a-whitelisted-address-is-not-a-principal-destination) |
+| SlpDistributor whitelist | SLP0, SLP1 and BridgeVault at finalized block 24,599,892 | `getSlps()`, `slpCount()` | Timelock: `setSlps(address[], bool)` | Purpose of each entry: [SLP-STAKING.md](SLP-STAKING.md#a-whitelisted-address-is-not-a-principal-destination) |
 | SlpDistributor paused | no | `paused()` | Guardian or Timelock / Timelock | Blocks `distribute` only |
 
 ## YieldVault

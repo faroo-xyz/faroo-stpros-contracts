@@ -79,7 +79,8 @@ asset is WPROS.
 - **Claims.** `withdrawComplete*` pay matured, funded records from BridgeVault. All `withdrawComplete` overloads pay
   WPROS. `withdrawCompleteToPROS` prefers native PROS with a WPROS fallback.
   See [claim functions](INTEGRATION.md#claim-functions).
-- **Commission.** `mintCommission` can be called only by the Oracle; it mints commission shares to the Treasury.
+- **Commission.** The Oracle calls `mintCommission` to mint shares to the configured `commissionAccount()`.
+  See [Oracle parameters](PARAMETERS.md#oracle-and-yield-reporting) for the dated recipient.
 - **Controls.** Owner (the Timelock) setters, guardian pause and owner-only unpause come from
   `GuardedOwnableUpgradeable`. Claims are not blocked by a StPROS pause; they depend on the BridgeVault (below).
 
@@ -212,14 +213,27 @@ Returned stake leaves through `transferBack` to its configured return address. O
 
 ### SlpPharosRewardsVault
 
-`SlpPharosRewardsVault` (`slp/contracts/pharos/SlpPharosRewardsVault.sol`) is the mainnet Oracle reporter. `notifyOracle()` reports
-its **entire native balance** to `Oracle.update` and forwards that amount to its SlpPharosProxy. The contract does not
-know whether its balance is reward; operations must keep principal out of it
-([SLP-STAKING.md](SLP-STAKING.md#security-and-trust-assumptions)).
+`SlpPharosRewardsVault` (`slp/contracts/pharos/SlpPharosRewardsVault.sol`) is the mainnet Oracle reporter.
+The reporting amount depends on the active implementation.
 
-The two SLP contracts are not part of the canonical V4 build or of the `a110037` core audit package, and are not
-externally audited ([audit scope](../README.md#audit-scope)). Their mainnet instances are
-upgradeable proxies with a separate Timelock-owned ProxyAdmin. Their exact-byte build is maintained in `slp/`. See [deployment status](SLP-STAKING.md#deployment-status).
+| Version | Amount reported to Oracle and returned to the configured SLP0 |
+|---|---|
+| Deployed V1 at the documented pin | `notifyOracle()` uses the entire native vault balance. Operations must reconcile the balance before reporting. |
+| V2 after proxy activation | `notifyOracle()` uses all qualified pending rewards. `notifyOracle(uint256)` uses the specified qualified tranche and leaves the remainder pending. Qualified deposits use the two configured SLP source routes. |
+
+Ordinary cash and withdrawal rewards remain outside V2 reportability. The Oracle applies the same allowance,
+cooldown and commission calculation to the selected amount. See the
+[Keeper guide](SLP-STAKING.md#oracle-reporting) for credit attribution, reporting and reconciliation.
+
+The [ABDK public audit v1.2](../audit-reports/pharos-stpros-public-report-v1.2.pdf) covers the in-scope R4 core
+and both SLP contracts at baseline `3f925b8`, checks deployed V1 `54b3f70` for CVF-1 and CVF-2, and reviews
+only finding-related changes in V2 candidate `490b1d3`. Interface files and `ReleaseAssertions` are out of
+scope. See the [reviewed commits and finding dispositions](../README.md#audit-scope) for the seven fixed
+findings and the remaining vault-balance, native-settlement, exit-reward and event-attribution risks.
+
+The SLP proxies use a dedicated Timelock-owned ProxyAdmin and a separate exact-byte build in `slp/`. V2 logic
+creation and Safe proposal submission are recorded in the [governance archive](../governance/mainnet/20261202-slp-v2-apr30/README.md).
+At finalized block 24,599,892 the proxies still used V1. See [SLP deployment status](SLP-STAKING.md#deployment-status).
 
 ### YieldVaultFactory and YieldVault
 
@@ -350,17 +364,21 @@ sequenceDiagram
     participant ST as StPROS
     Op->>SP: claimReward(poolId) / batchClaimReward
     SP->>PS: claimReward(poolId)
-    PS-->>SP: node-generated credit after transaction (fork limitation)
+    PS-->>SP: native-node credit (reconcile actual receipt)
     Op->>SP: later transferToRewardsVault(reconciledAmount)
     SP->>RV: reconciled rewards (native PROS)
-    Op->>RV: notifyOracle()
-    RV->>OR: update(WPROS, balance)
+    alt V1 active
+        Op->>RV: notifyOracle() selects whole vault balance as Δ
+    else V2 active
+        Op->>RV: notifyOracle() or notifyOracle(amount) selects qualified Δ
+    end
+    RV->>OR: update(WPROS, Δ)
     OR->>OR: checks: interval, APR allowance, absolute cap
     OR->>OR: T += Δ, V += c
     opt c > 0
         OR->>ST: mintCommission(commissionAccount, c)
     end
-    RV->>SP: send balance (re-staked by operations)
+    RV->>SP: return reported Δ to the configured SLP0
 ```
 
 Native staking rewards accrue outside the Oracle's pool accounting. Accrual alone leaves the stPROS exchange rate

@@ -1,6 +1,7 @@
 # SLP sources and build verification
 
-The two Pharos SLP implementations under `slp/contracts/` are the active remediation sources. The deployed source, tools and original mock tests are fixed at Git baseline `54b3f701fcad9a240f88919d6f1b9485a94fd65d`. The SLP module uses a separate build profile from the frozen stPROS core.
+The Pharos logic under `slp/contracts/` corresponds to the audited SLP V2 candidate
+`490b1d304ad195d1f079d4d1c1f99a71056ca8a8`. The historical V1 source, tools and original mock tests are fixed at Git baseline `54b3f701fcad9a240f88919d6f1b9485a94fd65d`. The SLP module uses a separate build profile from the frozen stPROS core.
 
 - Production logic: Solidity 0.8.28, OpenZeppelin 5.3.0, optimizer 200, **paris**.
 - Core stPROS remains **cancun** with its existing 13 protected artifact identities.
@@ -34,7 +35,8 @@ Full runtime bytes, metadata, ABI, selectors, creation bytecode and compiler out
 | SlpPharosProxy | `0x48686658ca6bf1f01e3f47ddadc34c1531b4104c2c5ed12ca785fcf235fc0aa3` |
 | SlpPharosRewardsVault | `0x08c89ff66bb36f6ca361f89c06a45cbd79b480e5c5201b3cc93a4833318c50eb` |
 
-Both SLP instances share those implementation bytes, but their proxy and implementation addresses remain distinct. No metadata stripping, immutable masking or state merging is allowed.
+The two historical V1 SLP implementations share those runtime bytes and have distinct addresses. The proposed
+V2 batch points both SLP proxies at one verified logic address, with independent proxy state. No metadata stripping, immutable masking or state merging is allowed.
 
 ## Historical ABI and proxy boundary
 
@@ -55,7 +57,7 @@ tools/verify/run.sh "$dest/slp-deployed-baseline" python3 -B -m unittest discove
 The Python tests locate only installed SVM candidates whose bytes match the approved compiler hash.
 `foundry.toml` remains frozen; test-only remappings are provided by `tools/check.sh`.
 The 76 original Solidity tests run against the deployed baseline. C01–C04 tests in
-`tests/SlpRewardProvenance.t.sol` run against the active sources and reuse the existing
+`tests/SlpRewardProvenance.t.sol` run against the V2 sources and reuse the existing
 MockStaking, MockOracle and ERC1967Proxy fixtures. Foundry artifacts are separate
 from the canonical build evidence.
 
@@ -68,47 +70,21 @@ Reconciliation defaults to the local manifest-backed artifact provider, which re
 two historical implementation sources from their pinned original compiler inputs. Original Git
 origins remain historical facts, not commits claimed to exist in this repository.
 The fixed historical snapshot and current incremental runtime/upgrade guards remain
-separate. Current mainnet fork tests are opt-in in `fork-tests/`; see `docs/SLP-STAKING.md` and the
-Batch 3 evidence archive for the authenticated pin and execution qualifications. The original 76 mocks remain separate.
+separate. Mainnet fork tests are opt-in in `fork-tests/`. See the
+[SLP staking guide](../docs/SLP-STAKING.md) for the verified production status and the operational checks.
 
 Historical deployment verification covers the existing on-chain contracts. The
 candidate migration checks run in `tests/SlpMigration.t.sol` and the opt-in
 Timelock batch rehearsal in `fork-tests/SlpMigrationMainnet.t.sol`.
 
-## Candidate initialization and migration
+## SLP V2 deployment and Keeper integration
 
-For fresh deployments, pass each existing `initialize` call as proxy
-constructor data with an empty Keeper list. Construct the RewardsVault first,
-then the two SLP proxies. Configure the vault's SLP0 return destination and the
-Oracle's reporter, then complete V2 configuration through the designated
-ProxyAdmin. Grant Keeper roles only after verifying configuration on all
-three proxies.
+The two audited V2 logic contracts were deployed on Pacific. Their verified creation receipts, runtime hashes
+and the combined Safe and Timelock batch are in the
+[production governance archive](../governance/mainnet/20261202-slp-v2-apr30/README.md). The archived proposal
+upgrades both SLP proxies and RewardsVault with their `migrateV2` calls, then changes the Oracle APR cap.
+For fresh deployments, creation uses constructor-time proxy initialization. The candidate logic constructors
+disable implementation initialization, and `migrateV2` requires an initialized V1 proxy and its ProxyAdmin.
 
-For existing V1 deployments, quiesce Keeper operations and reconcile historical
-claims, forwarding and vault balances. Schedule one Timelock batch of
-`ProxyAdmin.upgradeAndCall` calls with the two SLP proxies first and the
-RewardsVault last. Each call must include its `migrateV2` data. Verify deployed
-identities, governance actors, configuration and runtime hashes before scheduling
-and again before execution. Any exceptional correction of an SLP proxy's
-RewardsVault address requires a separately approved governance upgrade.
-
-## Candidate pool permissions
-
-| Entry points | Role | Pool membership |
-|---|---|---|
-| `registerPoolId`, `unregisterPoolId` | `DEFAULT_ADMIN_ROLE` (Timelock) | Each SLP has its own approval list |
-| `bond`, `batchBond`, `settleReward`, `batchSettleReward` | `WHITELIST_ROLE` (Keeper) | Approved pools only |
-| `unbond`, `claim`, `claimReward` and their batch forms | `WHITELIST_ROLE` (Keeper) | Existing positions in removed pools remain eligible under native staking rules |
-| `compoundRewards(bytes32)` | `WHITELIST_ROLE` (Keeper) | Always reverts for the Keeper with `DirectCompoundingDisabled(poolId)` |
-
-The Keeper can claim rewards, reconcile the native credit, forward eligible cash to
-the RewardsVault, report it, and bond the returned cash to an approved pool.
-
-## Candidate Keeper reporting
-
-Read `pendingReportableRewards()` for the qualified amount. Use `notifyOracle()`
-to report it all or `notifyOracle(uint256)` to specify a smaller amount in wei.
-Use the complete function signature when encoding either overload. Before submitting,
-the Keeper can call Oracle `canUpdate(wpros, amount)` to check the selected amount
-against the current per-report limits and cooldown. A successful report forwards
-exactly the reported amount to the configured SLP return destination.
+Use [SLP staking](../docs/SLP-STAKING.md) for the dated activation status, exact versioned Keeper signatures,
+withdrawal accounting, reward attribution, V2 pool and pause permissions, and the cutover checklist.

@@ -43,7 +43,8 @@ flowchart LR
 
 ### Roles
 
-Addresses are authoritative in [`deployments/mainnet/v4/addresses.json`](../deployments/mainnet/v4/addresses.json).
+Historical V4 addresses are recorded in [`deployments/mainnet/v4/addresses.json`](../deployments/mainnet/v4/addresses.json).
+For mutable settings, use the block context on each row and verify the live getter before acting.
 
 | Role | Address | Permissions | Can be changed by | Restrictions |
 |---|---|---|---|---|
@@ -54,9 +55,10 @@ Addresses are authoritative in [`deployments/mainnet/v4/addresses.json`](../depl
 | **ProxyAdmin** (OZ v4) | `0x4238ea4adfa2bd6a5fc9b5e245dc1900cf0258aa` | Admin of the five core proxies: `upgrade`, `upgradeAndCall` | Owner: the Timelock | Every call comes from the Timelock |
 | **YieldVaultFactory owner** | The Timelock | Create vaults, whitelist counterparties, set the approved performance fee, upgrade the vault beacon, emergency-cancel or retire vaults, close creation | — | Through the Timelock only |
 | **YieldVault OPERATOR_ROLE** (OPS) | GOV Safe | `openNextRound`, `extendOpenPeriod`, PROFIT `proposeSettlement`, cancel a non-LOSS proposal | Timelock (`DEFAULT_ADMIN_ROLE` of the vault) | Cannot propose or replace a LOSS. Acts directly, without the Timelock delay |
-| **Keeper** | `0x8736e68f37c1156e09445ac2d395a139e58fcab4` | `SlpDistributor.distribute` to whitelisted destinations. Also `WHITELIST_ROLE` on the SLP contracts and the RewardsVault | SlpDistributor: Timelock (`setKeeper`). SLP roles: the SLP administrator | Cannot change the whitelist. See [SLP-STAKING.md](SLP-STAKING.md#keeper-responsibilities) |
+| **Keeper** | `0x8736e68f37c1156e09445ac2d395a139e58fcab4` | `SlpDistributor.distribute` to whitelisted destinations. Also `WHITELIST_ROLE` on the SLP contracts and the RewardsVault | SlpDistributor: Timelock (`setKeeper`). SLP roles: the SLP administrator | Cannot change the distributor whitelist. See [SLP-STAKING.md](SLP-STAKING.md#keeper-responsibilities) |
 | **Oracle reporter** | `0xd0c44d3079e97ff285dd7a3e4e0246320a9487e5` (SlpPharosRewardsVault) | `Oracle.update`: add bounded yield | Timelock: `Oracle.setSlp(address)` | Bounded by the interval, APR allowance and absolute cap ([PARAMETERS.md](PARAMETERS.md#oracle-and-yield-reporting)) |
-| **Treasury** | `0x3754fd5ec997c07ca528bb0bdcb0b4f5b93605df` | Receives commission shares. Counterparty and fee recipient of YieldVault 001 | Commission recipient: Timelock (`setCommissionConfig`). Vault counterparty: fixed at vault creation | No protocol permissions. An account without contract code at block 20,815,667 |
+| **Historical Treasury** | `0x3754fd5ec997c07ca528bb0bdcb0b4f5b93605df` | Oracle commission recipient, and counterparty and fee recipient of YieldVault 001, at block 20,815,667 | At that block the Oracle recipient was governed by `setCommissionConfig`; the vault counterparty was fixed at creation | No protocol permissions or contract code observed at block 20,815,667 |
+| **Oracle commission recipient** | `0x651940ebb947408151aa46d5e9677d583b757bbc` | Receives stPROS commission shares under the Oracle configuration observed at finalized block 24,599,892 | Timelock: `Oracle.setCommissionConfig(account, ratePpm)` | Read the current `Oracle.commissionAccount()`. See [Oracle parameters](PARAMETERS.md#oracle-and-yield-reporting) |
 | **SLP administrator** | Timelock `0xc30db0543412c6881a543390d2c21fbbff42805b` | Sole `DEFAULT_ADMIN_ROLE` on SLP0, SLP1 and RewardsVault; owner of separate ProxyAdmin `0x480eb384681777bf21e72b8c8538987c2801b4b7` | Timelock governance | Migrated at block 21585015; reverified at block 22640026. The former EOA control at 20817024 is historical |
 
 ### Timelock role matrix
@@ -89,24 +91,26 @@ grants to other accounts are visible only through `RoleGranted` / `RoleRevoked` 
 | Open or extend vault rounds; propose or cancel PROFIT | OPS (GOV Safe), directly | YieldVault functions |
 | Propose, replace or cancel a LOSS | Timelock | YieldVault `proposeSettlement(LOSS, …)` from the Timelock |
 | Fund a PROFIT proposal, finalize a settlement, force a par settlement after the deadline | Anyone | `fundProfit`, `finalize`, `forceParSettlement` |
-| Propose and execute Timelock operations | GOV Safe | `schedule` / `scheduleBatch`, then `execute` / `executeBatch` |
+| Schedule and execute Timelock operations | GOV Safe schedules; authorized executor executes | `schedule` / `scheduleBatch`, then `execute` / `executeBatch` |
 | Cancel a pending Timelock operation | GOV Safe or CAN Safe | `cancel(id)` |
-| Change SLP operators, return addresses, implementations | Timelock | SLP administrator roles and separate Timelock-owned ProxyAdmin; pool membership remains Keeper-operated |
+| Change SLP operators, return addresses or implementations | Timelock | SLP admin roles and dedicated Timelock-owned SLP ProxyAdmin |
+| Register or remove SLP pools after V2 activation | Timelock | `registerPoolId(bytes32)` / `unregisterPoolId(bytes32)` on each SLP. Keeper holds this permission under V1 |
+| Recover a paused SLP or RewardsVault after V2 activation | Timelock | `unpause()` on each affected proxy; revalidate Keeper state before resuming |
 
 ### Two-stage Safe and Timelock execution
 
-Every **Timelock-executed governance operation** takes two GOV Safe transactions. This covers every action whose caller
-must be the owner of a core contract, the ProxyAdmin or the Factory, and every Timelock-only vault action (LOSS):
-upgrades, parameter and address setters, `unpause`, guardian replacement, custody recovery and Timelock role or delay
-changes.
+A **Timelock-executed governance operation** has a scheduling transaction and a separate execution transaction.
+This applies to upgrades, parameter and address setters, `unpause`, guardian replacement, custody recovery and
+Timelock-only vault or role changes.
 
 1. **Schedule.** GOV signers (3 of 5) execute a Safe transaction that calls `scheduleBatch(targets, values, payloads,
-   predecessor, salt, delay)` on the Timelock. The operation ID is the hash of all those fields. `CallScheduled` events
-   publish the exact calls.
+   predecessor, salt, delay)` on the Timelock. Compute the operation ID with
+   `hashOperationBatch(targets, values, payloads, predecessor, salt)`. The delay determines readiness.
+   `CallScheduled` events publish the exact calls. A Safe service proposal is an off-chain record.
 2. **Wait.** The operation can be executed only after `delay ≥ getMinDelay()` seconds. During that time the GOV Safe or
    the CAN Safe can cancel it.
-3. **Execute.** GOV signers execute a second Safe transaction calling `executeBatch` with identical fields. The batch is
-   atomic: if one call fails, nothing applies.
+3. **Execute.** A caller with `EXECUTOR_ROLE` calls `executeBatch` with the same operation fields once it is ready.
+   The batch applies only if every call succeeds. GOV can execute through the Safe when it holds the role.
 
 Anyone can watch `CallScheduled`, `CallExecuted` and `Cancelled` on the Timelock to see changes before they apply.
 
@@ -121,6 +125,19 @@ Rules for every Timelock operation:
 Safe transaction packages are archived in [governance/](../governance/README.md).
 Entries distinguish original preparation metadata from verified execution records; check the package status and
 fresh chain state before use.
+
+### SLP V2 proposal and cutover
+
+The [December 2 SLP V2 and APR proposal](../governance/mainnet/20261202-slp-v2-apr30/README.md) contains three
+SLP ProxyAdmin upgrades with `migrateV2` followed by `Oracle.setMaxAprPpm(300000)`. The two implementations were
+deployed and the GOV Safe proposal was filed. At finalized block 24,599,892 the operation timestamp was zero,
+all three proxies still pointed to V1 and the Oracle APR cap remained 500,000 ppm.
+
+The named executor set verified before this proposal included the GOV Safe, its five owners and the designated
+executor EOA. The seven memberships and absence of an open executor were rechecked at block 24,599,892. Recheck
+authority and role events at cutover and coordinate all authorized executors through the delay. See the
+[Keeper cutover checks](SLP-STAKING.md#production-cutover) for the freeze, reward reconciliation, activation
+assertions and conditions for resuming automation.
 
 ### SlpDistributor configuration
 
@@ -150,7 +167,8 @@ do not appear in its events.
 | Vault round operations: `openNextRound`, `extendOpenPeriod`, PROFIT `proposeSettlement`, cancelling a non-LOSS proposal | OPS (`OPERATOR_ROLE`, currently the GOV Safe through its own Safe transactions) | Within the vault's constants and the Factory-approved fee; no LOSS authority |
 | `SlpDistributor.distribute` | Keeper | Only to whitelisted destinations, from the distributor's balance, while unpaused |
 | `Oracle.update` (through `notifyOracle`) | Oracle reporter and its operators | Bounded by the interval, APR allowance and absolute cap |
-| SLP pool registration and removal | `WHITELIST_ROLE` (Keeper) | Immediate; operator grants and return-address setters require the Timelock administrator ([SLP-STAKING.md](SLP-STAKING.md)) |
+| SLP pool registration and removal under V1 | `WHITELIST_ROLE` (Keeper) | Immediate until V2 activation. See [SLP pool permissions](SLP-STAKING.md#pool-management) |
+| `pause()` on an SLP or RewardsVault after V2 activation | Guardian Safe directly, or Timelock as administrator | Applies to each proxy independently. See [SLP pause and Keeper behavior](SLP-STAKING.md#pool-management) |
 | Deposits, redemption requests, claims, vault deposits and redemptions, `fundProfit`, `finalize`, `forceParSettlement`, `unwrapWrapped` | Any user, under each function's own conditions | No governance authority |
 
 ### Timelock delay

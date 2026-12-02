@@ -346,6 +346,13 @@ A contract that **holds** stPROS and redeems it is the owner of the record and m
 receiving a payout through `withdrawCompleteToPROS` should handle both assets described under
 [Claim functions](#claim-functions).
 
+## Keeper integration
+
+See [SLP staking](SLP-STAKING.md) for the versioned Keeper ABI, both native withdrawal queues, direct reward
+attribution, V2 partial exits and reporting, and cutover and acceptance checks. User redemption previews in this
+document apply to the stPROS record queue. Keeper liquidity planning also needs the separate native SLP queues.
+Bind each Keeper transaction and indexer record to the active proxy and native implementation at its block.
+
 ## Events and indexing
 
 | Contract | Event | When | Notes |
@@ -353,7 +360,7 @@ receiving a payout through `withdrawCompleteToPROS` should handle both assets de
 | StPROS | `Deposit(sender, owner, assets, shares)` | `deposit`, `mint`, `depositWithPROS` | `owner` is the share receiver |
 | StPROS | `Withdraw(sender, receiver, owner, assets, shares)` | Redemption **request** | Index as a request without payment. After a transaction with one request, its record index is `withdrawalTail(owner) − 1` |
 | StPROS | `WithdrawalCompleted(caller, receiver, tokenAmount)` | Each record paid, fully or in part | Index as payment. `caller` is the queue owner. One event per record paid |
-| StPROS | `Transfer(from, to, value)` | Mint, burn, transfer | Commission mints come from `0x0` to the Treasury |
+| StPROS | `Transfer(from, to, value)` | Mint, burn, transfer | Commission mints come from `0x0` to the configured Oracle commission recipient |
 | StPROS | `CommissionMinted(caller, account, shares)` | Yield report with commission | `caller` is the Oracle |
 | StPROS | `UnbondingPeriodChanged`, `MaxWithdrawCountChanged`, `SlpChanged`, `BridgeVaultChanged` | Governance | Apply to new requests only |
 | Oracle | `TokenAmountUpdated(token, addedAmount, newTokenAmount)` | Accepted yield report | Rate change: refresh conversions |
@@ -378,8 +385,9 @@ receiving a payout through `withdrawCompleteToPROS` should handle both assets de
   See [how corrections affect outstanding requests and remaining shares](ARCHITECTURE.md#redemption-request-and-claim).
 - **Commission.** Commission is calculated on any amount the Oracle accepts as a report, including misclassified
   non-reward funds. Shares are minted only when the calculation rounds to a positive number of shares.
-  See [reward provenance](SLP-STAKING.md#known-risk-principal-reported-as-yield).
-- **Yield timing.** Native staking rewards enter the pool accounting when reported.
+  See [legacy and V2 reward provenance](SLP-STAKING.md#reward-flow).
+- **Yield timing.** Qualified direct staking rewards enter pool accounting at an accepted report. Withdrawal rewards
+  stay outside automatic NAV under the [SLP accounting policy](SLP-STAKING.md#withdrawal-rewards).
   See [which shares participate in a report](ARCHITECTURE.md#yield-report-and-commission).
 - **Liquidity.** Redemptions depend on operational funding of the BridgeVault, including
   [Pharos unbonding](SLP-STAKING.md#principal-flow).

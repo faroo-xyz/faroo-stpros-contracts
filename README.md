@@ -23,7 +23,7 @@ yield reports the Oracle accepts, within on-chain limits.
 | Queue-based redemptions | Each request burns its shares, fixes its PROS amount and joins a global first-in, first-out queue. A request becomes claimable after its waiting period, once redemption liquidity covers its queue position |
 | Oracle share accounting | The Oracle tracks pooled PROS (`T`) and stPROS supply (`V`). The exchange rate is `T / V` |
 | SLP capital allocation | Deposits go to the SlpDistributor. A keeper allocates them only to whitelisted destinations: the staking contracts and the redemption vault |
-| Yield reporting and commission | One authorized reporter adds staking rewards to `T`, bounded by an APR ceiling, an absolute cap and a minimum interval. The protocol commission is charged on each accepted report and minted as new stPROS shares to the Treasury |
+| Yield reporting and commission | One authorized reporter adds staking rewards to `T`, bounded by an APR ceiling, an absolute cap and a minimum interval. The protocol commission is charged on each accepted report and minted as new stPROS shares to the configured Oracle commission recipient |
 | Timelock governance | Every core contract and the proxy admin are owned by an OpenZeppelin TimelockController. A separate guardian can pause but not unpause |
 | YieldVault | A separate fixed-term vault product that accepts stPROS as its asset. It is not an stPROS deposit route |
 
@@ -111,21 +111,42 @@ Maintainers preparing a future upgrade also read [Upgrades](docs/UPGRADES.md).
 - Smart contracts carry risk, including the risk of total loss. The Oracle, the keeper, the reporter, the SLP
   destinations and governance are trusted roles with bounded powers; [governance](docs/GOVERNANCE.md) and
   [SLP staking](docs/SLP-STAKING.md) describe them.
-- The protocol commission is charged on every amount the Oracle accepts as a yield report. The contracts cannot tell
-  whether a reported amount is real reward. If non-reward funds are reported, they raise the share value and are
-  charged commission as well ([SLP staking](docs/SLP-STAKING.md#known-risk-principal-reported-as-yield)).
+- The Oracle charges commission on each amount it accepts as yield. V1 reports the vault's full balance, so
+  misclassified cash can inflate the share value and incur commission. V2 limits reportable balances to qualified
+  deposits. Operators still need to confirm that each forwarded claim was actually paid by Pharos.
+  See [SLP reward provenance](docs/SLP-STAKING.md#known-risk-principal-reported-as-yield).
 
 ### Audit scope
 
-| Scope | Contracts | Status |
-|---|---|---|
-| Core audit package | The 12 core files at frozen commit `a110037`: StPROS, VToken, Oracle, BridgeVault, SlpDistributor, YieldVault, YieldVaultFactory, GuardedOwnableUpgradeable, MigrationGuard, ReleaseAssertions, IOracle, IWPROS | Frozen audit package prepared for external audit. This repository records neither its delivery to an auditor nor a completed external audit report |
-| SLP Extension | `SlpPharosProxy`, `SlpPharosRewardsVault` | Not in the `a110037` package. The owner reports that the ABDK statement of work lists it as a separate scope; that document is not stored here. **These two contracts must not be considered externally audited** |
+The [ABDK Consulting public stPROS audit v1.2](audit-reports/pharos-stpros-public-report-v1.2.pdf), dated
+December 1, 2026, is the authoritative external audit record. The scope covers the R4 stPROS core upgrade and the
+two SLP contracts, with the review boundaries below. Interface files, including Pharos `IStaking`, and the
+release-time `ReleaseAssertions` verifier are excluded. See report pp. 4–6 and 76–77.
 
-Internal reviews are not an external audit. `slp/` is the authoritative maintenance module for both deployed SLP
-implementations, with its own exact-byte build and tests. Its three proxies use a separate ProxyAdmin owned by the
-Timelock; all three DEFAULT_ADMIN_ROLE holders are the Timelock. See the dated
-[current SLP baseline](docs/SLP-STAKING.md#deployment-status).
+| Reviewed commit | Review scope |
+|---|---|
+| `3f925b8421096cb64bd84e6bbe9e19c3d98145f5` | Baseline review of the in-scope core and both SLP contracts. At this commit the in-scope core files match `a110037` and the two baseline SLP files match `f32d730`. |
+| `54b3f701fcad9a240f88919d6f1b9485a94fd65d` | Review of the deployed V1 SLP implementations limited to CVF-1 and CVF-2. |
+| `490b1d304ad195d1f079d4d1c1f99a71056ca8a8` | Review limited to the finding-related V2 changes. It covered the Guardian pause, one-time migration, reward forwarding and reporting limits, partial reporting, Timelock pool management, disabled direct compounding, and new events. Other candidate changes, including the new partial-undelegation overloads, fall outside this fix review. |
+
+ABDK reports **43 findings** (9 Moderate, 34 Minor), with **7 fixed, 28 acknowledged and 8 open**. CVF-1
+(premature forwarding) and CVF-2 (zero report destination) are absent from deployed V1 and the candidate.
+ABDK marks CVF-3 (whole-balance reporting blockage), CVF-4 (principal or repeated yield reporting), CVF-5
+(SLP emergency controls), CVF-17 (pool administration and compounding) and CVF-23 (missing fund destinations
+in events) fixed in the V2 candidate. Those V2 changes take effect at proxy activation.
+
+The open SLP findings cover unqualified or pre-migration cash stranded in the vault (CVF-40), unpaid native
+rewards without a write-off mechanism (CVF-41), exclusion of withdrawal rewards from automatic NAV (CVF-42),
+and ambiguous deposit events and unlogged reward-source configuration (CVF-43). Native settlement and
+attribution still need independent confirmation. YieldVault CVF-11, CVF-12, CVF-13 and CVF-29 also remain open.
+Acknowledged core risks include governance delay and ownership checks (CVF-31 and CVF-14), fixed-price
+redemption requests before a downward NAV correction (CVF-6), and BridgeVault liquidity and payout asset behavior
+(CVF-32 and CVF-33).
+
+The two V2 logic contracts were deployed and the combined Safe proposal was submitted. At finalized block
+24,599,892 the three production proxies still pointed to V1 and the Timelock operation was unscheduled. See
+[SLP deployment status](docs/SLP-STAKING.md#deployment-status) and the
+[governance archive](governance/mainnet/20261202-slp-v2-apr30/README.md).
 
 ## License
 
