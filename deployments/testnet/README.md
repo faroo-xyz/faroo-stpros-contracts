@@ -20,3 +20,7 @@ pre-V4 testnet state at block 31,190,661, including the 15 testnet vaults, is in
 [DEPLOYED-STATE.md](../../docs/DEPLOYED-STATE.md).
 
 These files are inputs of the testnet upgrade tooling, legacy fixtures and snapshots. They are append-only.
+
+## 2026-10-28 status update: stPROS core-only V4
+
+The pre-V4 state described above is the historical 2026-10-21 observation. On 2026-10-28, only Oracle, StPROS, BridgeVault and SlpDistributor were upgraded to V4 in one atomic Timelock operation at block 31,979,350. Factory, beacon and the 15 YieldVaults remain legacy. See [the executed core-only V4 records](v4/20261028-core-only/README.md). Historical JSON records and fixture inputs are unchanged.

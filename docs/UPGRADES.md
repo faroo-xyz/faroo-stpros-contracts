@@ -280,12 +280,31 @@ batch operation IDs, cancellation, re-scheduling and completion, and checks on-c
 - Any fresh artifact, address or policy input change needs a newly reviewed candidate. Never mutate a scheduled
   operation or rebuild its calldata from a later state.
 
-## Testnet V4 sequence (not executed)
+## Testnet: core-only V4 and the historical full sequence
 
-Testnet (chainId 688689) has not been upgraded to V4. At testnet block 31,692,763 every recorded proxy still used its
-pre-V4 implementation, and the contracts were owned by externally owned accounts
-([deployments/testnet](../deployments/testnet/README.md)). The prepared sequence, built by `release testnet-handoff`,
-uses a Timelock delay of 300 seconds:
+On 2026-10-28, testnet (chainId 688689) upgraded **Oracle, StPROS, BridgeVault and SlpDistributor** to the frozen V4
+implementations in one atomic Timelock batch at block 31,979,350. YieldVaultFactory, its beacon and the 15 YieldVaults
+remain on their recorded legacy implementations. This is a **core-only testnet release**, not a complete `assertR4`
+release. The executed records are in
+[`deployments/testnet/v4/20261028-core-only/`](../deployments/testnet/v4/20261028-core-only/README.md).
+
+The owner authorized a testnet-only simplified procedure: E1 is proposer, executor, canceller and guardian; the
+Timelock delay is 300 seconds. The shared ProxyAdmin was handed to the Timelock, and the four guarded migrations
+transferred their own owners. Consequently, the old Factory proxy's upgrade authority also follows the shared
+ProxyAdmin, while its own owner, implementation and beacon are unchanged. This exception does not change mainnet
+policy or the native builder's original full-testnet profile. No production tooling gained a signing or broadcast route.
+
+Oracle preserves the historical pool, reporter, commission and absolute cap; its APR cap is 300,000 ppm, its interval
+is now 3,600 seconds and migration refreshed `lastUpdateAt`. StPROS retains its zero waiting period and existing
+withdrawal records. Keeper and SLP destinations are unchanged. Runtime and receipt verification is bounded to this
+release; full history/holder/queue proofs and live post-upgrade business transactions are not claimed.
+
+### Historical full-testnet sequence (not executed as a full release)
+
+At testnet block 31,692,763, the recorded proxies still used their pre-V4 implementations and EOA owners
+([historical testnet records](../deployments/testnet/README.md)). The original sequence below, built by
+`release testnet-handoff`, includes the Vault side and uses a Timelock delay of 300 seconds. It was not the core-only
+sequence executed on 2026-10-28:
 
 1. **T-0** inventories all 15 testnet vaults.
 2. **T-1** E2 revokes every old vault role, grants the testnet Timelock `DEFAULT_ADMIN_ROLE` only on vault index 14,
