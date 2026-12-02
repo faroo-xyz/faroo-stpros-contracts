@@ -1,0 +1,13 @@
+{
+  "contract": "SlpPharosProxy",
+  "address": "0xc02003b4168fa33eae03b9867dd5756596c9f766",
+  "txHash": "0x5f0ab114570ba827f73e21e7d3907e9dc00f617c9aa4e917d2fec4a9c6eacca7",
+  "block": 24596698,
+  "blockHash": "0x843e6d8a33d77dba50fa72c21a7aa683e69ea6569adbf825ca61528d6ab942c6",
+  "sender": "0x8ce84e9fa0101d317d8956d73610ad3e0e219d41",
+  "runtimeKeccak": "0xdf9c3dcffcb8e4f2c6c00bf0b782912c19b7bf9820c56278b0f66b151a5ea1ac",
+  "creationKeccak": "0x45ec33a315b533491107fa0e67d9871a4eb1ece9d8a4f8b6f1626422150ff18a",
+  "pin": 24596702,
+  "gasUsed": 2737338,
+  "feeWei": 27373380000000000
+}
