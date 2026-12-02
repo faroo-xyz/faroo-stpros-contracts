@@ -1,8 +1,8 @@
 {
   "schema": "faroswap-deployment-plan-v2",
   "network": "pharos-pacific-mainnet-1672",
-  "preparedAt": "2026-11-13T21:57:27+0800",
-  "preparedBlock": 22936700,
+  "preparedAt": "2026-11-16T16:30:52+0800",
+  "preparedBlock": 23193083,
   "readOnly": true,
   "validation": {
     "gspFactory": "0xd15f2d50bbf777efd529052686d0703e498f8380",
@@ -11,9 +11,9 @@
     "templateMatchesPinnedSource": true,
     "sourcePin": "Faroswap/contracts@41fefb37ae11ca6be98b6cb17977ef9f6375cf6a + OZ 4.9.3 + solc 0.8.16 (london, optimizer 200)",
     "vaultRateAtBlock": {
-      "block": 22936700,
-      "convertToAssets1e18": 1009531657654669604,
-      "oracleCrossCheck": 1009531657654669604
+      "block": 23193083,
+      "convertToAssets1e18": 1010383260106990425,
+      "oracleCrossCheck": 1010383260106990425
     },
     "stprosWprosRegistryPoolsBeforeDeployment": 3,
     "registryPools": [
@@ -28,10 +28,10 @@
       "nativeProSWei": 31340626273498999481,
       "stprosWei": 0,
       "wprosWei": 0,
-      "bootstrapQuoteNeededWei": 10095316576546696,
+      "bootstrapQuoteNeededWei": 10103832601069904,
       "balancesSufficient": false,
       "fundingStepsIncludedInSequence": true,
-      "nativeRequiredWei": 1022209696468402731
+      "nativeRequiredWei": 1022228431722353789
     },
     "problems": [],
     "warnings": [
@@ -43,13 +43,14 @@
     "wpros": "0x52c48d4213107b20bc583832b0d951fb9ca8f0b0",
     "govSafe": "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca",
     "deployerAndFunder": "0x8ce84e9fa0101d317d8956d73610ad3e0e219d41",
+    "confirmedSyncExecutor": "0x677933905a31f13228e026d204f75f50d461b4d5",
     "lpFeeRate": 500000000000000,
     "mtFeeRate": 0,
     "k": 2000000000000000,
     "priceLimit": 10000,
     "isOpenTWAP": false,
     "bootstrapBaseAmount": 10000000000000000,
-    "bootstrapQuoteAmountAtPreparedRate": 10095316576546696,
+    "bootstrapQuoteAmountAtPreparedRate": 10103832601069904,
     "bootstrapExpectedFirstMintShares": 9999999999998999,
     "bootstrapQuoteDerivation": "quote = floor(0.01e18 * i / 1e18) using the SAME rate the pool is created with (the pool's own i, not a fresh vault read): the bootstrap enforces exact inputs and shares == 0.01e18 - 1001"
   },
@@ -160,12 +161,13 @@
     },
     {
       "step": 3,
-      "title": "Safe: explicitly authorize the sync executor",
+      "title": "Safe: explicitly authorize the confirmed sync executor",
       "via": "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca",
       "to": "0x7732fca644a733490ee90d648196bed8bf5871a3",
-      "calldataStatus": "INCOMPLETE - executor address not yet chosen; regenerate this package once known",
-      "calldataWhenKnown": "0x1e1bff3f<executor-pad32><0001>",
-      "verification": "cast call 0x7732fca644a733490ee90d648196bed8bf5871a3 'isExecutor(address)(bool)' <executor> -> true"
+      "calldata": "0x1e1bff3f000000000000000000000000677933905a31f13228e026d204f75f50d461b4d50000000000000000000000000000000000000000000000000000000000000001",
+      "executor": "0x677933905a31f13228e026d204f75f50d461b4d5",
+      "permissionScope": "syncPrice() trigger only - no ownership, upgrade, price-limit or liquidity authority",
+      "verification": "cast call 0x7732fca644a733490ee90d648196bed8bf5871a3 'isExecutor(address)(bool)' 0x677933905a31f13228e026d204f75f50d461b4d5 -> true; expect event ExecutorUpdated(0x677933905a31f13228e026d204f75f50d461b4d5, true)"
     },
     {
       "step": 4,
@@ -174,7 +176,7 @@
       "to": "0xd15f2d50bbf777efd529052686d0703e498f8380",
       "kind": "CALL",
       "consumesDeployerNonce": 47,
-      "calldata": "0x9f5755930000000000000000000000007732fca644a733490ee90d648196bed8bf5871a30000000000000000000000006b0a44c64190279f7034b77c13a566e914fe5ec400000000000000000000000052c48d4213107b20bc583832b0d951fb9ca8f0b00000000000000000000000000000000000000000000000000001c6bf5263400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e0293b1a404912400000000000000000000000000000000000000000000000000071afd498d000000000000000000000000000000000000000000000000000000000000000027100000000000000000000000000000000000000000000000000000000000000000",
+      "calldata": "0x9f5755930000000000000000000000007732fca644a733490ee90d648196bed8bf5871a30000000000000000000000006b0a44c64190279f7034b77c13a566e914fe5ec400000000000000000000000052c48d4213107b20bc583832b0d951fb9ca8f0b00000000000000000000000000000000000000000000000000001c6bf5263400000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000e059a38c9ada35900000000000000000000000000000000000000000000000000071afd498d000000000000000000000000000000000000000000000000000000000000000027100000000000000000000000000000000000000000000000000000000000000000",
       "note": "permissionless; admin = PM proxy; maintainer forced to the factory default; re-read the rate immediately before signing and abort on drift; if the rate changed, regenerate steps 4+ (pool i, quote amount and every later address move with the nonce)",
       "post": "cast call 0xd15f2d50bbf777efd529052686d0703e498f8380 'getDODOPool(address,address)(address[])' 0x6b0a44c64190279f7034b77c13a566e914fe5ec4 0x52c48d4213107b20bc583832b0d951fb9ca8f0b0 -> last element is the new pool"
     },
@@ -211,10 +213,10 @@
       "from": "0x8ce84e9fa0101d317d8956d73610ad3e0e219d41",
       "to": "0x52c48d4213107b20bc583832b0d951fb9ca8f0b0",
       "kind": "CALL",
-      "payableValueWei": 11104848234201366,
+      "payableValueWei": 11114215861176895,
       "consumesDeployerNonce": 49,
       "calldata": "0xd0e30db0",
-      "post": "cast call 0x52c48d4213107b20bc583832b0d951fb9ca8f0b0 'balanceOf(address)(uint256)' 0x8ce84e9fa0101d317d8956d73610ad3e0e219d41 -> >= 10095316576546696"
+      "post": "cast call 0x52c48d4213107b20bc583832b0d951fb9ca8f0b0 'balanceOf(address)(uint256)' 0x8ce84e9fa0101d317d8956d73610ad3e0e219d41 -> >= 10103832601069904"
     },
     {
       "step": "6b",
@@ -222,7 +224,7 @@
       "from": "0x8ce84e9fa0101d317d8956d73610ad3e0e219d41",
       "to": "0x6b0a44c64190279f7034b77c13a566e914fe5ec4",
       "kind": "CALL",
-      "payableValueWei": 11104848234201365,
+      "payableValueWei": 11114215861176894,
       "consumesDeployerNonce": 50,
       "calldata": "0xb4430b99",
       "note": "mints at the current oracle rate; 10% headroom covers rounding",
@@ -239,7 +241,7 @@
       "plus": {
         "to": "0x52c48d4213107b20bc583832b0d951fb9ca8f0b0",
         "consumesDeployerNonce": 52,
-        "calldata": "0x095ea7b30000000000000000000000009d4c4455b12c23efe7169b317ed8af582a441dda0000000000000000000000000000000000000000000000000023dda30e70af88"
+        "calldata": "0x095ea7b30000000000000000000000009d4c4455b12c23efe7169b317ed8af582a441dda0000000000000000000000000000000000000000000000000023e561d90e8950"
       }
     },
     {
