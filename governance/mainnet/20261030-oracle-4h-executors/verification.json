@@ -1,0 +1,324 @@
+{
+  "status": "VERIFIED UNSIGNED COMBINED PREPARATION; READY FOR OWNER REVIEW",
+  "scope": "Named executor grants and4h setter only; not signing approval or onchain execution",
+  "sourceHead": "5c80f4e6031f454a1bec7cf1035e0a81474ca87f",
+  "preparationPin": {
+    "number": 21680674,
+    "hash": "0xd5c593b36c21f98dcfc38ceff79c96fa40c3407c4435847da8635326f48f8844",
+    "timestamp": 1793365764
+  },
+  "lastRecheck": {
+    "status": "PASS",
+    "pin": {
+      "number": 21680914,
+      "hash": "0x17a97e2c7b16b3e8af03cec15221794ea09f8ae401543d14c2715d8c7c3d57c3",
+      "timestamp": 1793366029
+    },
+    "checks": {
+      "nonce27": true,
+      "threshold3": true,
+      "ownersUnchanged": true,
+      "ownerTimelock": true,
+      "apr30": true,
+      "cap80000": true,
+      "interval20h": true,
+      "delay86400": true,
+      "originalPending": true,
+      "newUnset": true,
+      "previous4hUnset": true,
+      "noOpenExecutor": true,
+      "govRoles": true,
+      "recipientsStillNotExecutors": true
+    },
+    "reads": [
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca",
+            "data": "0xaffed0e0"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x000000000000000000000000000000000000000000000000000000000000001b"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca",
+            "data": "0xe75235b8"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000003"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca",
+            "data": "0xa0e67e2b"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000050000000000000000000000004597c97a43dfbb4a398e2b16aa9ce61f90d801dd000000000000000000000000ee27bbebce601c882d6778a3352ffff95289493f000000000000000000000000b65e3faba1277bf5b9de6bebfe584457935384ac00000000000000000000000083171829db02890e9696951baa2e43500292b92100000000000000000000000006d2ab1ed0c25b0629d277afd6fd928d232d41b2"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0x8da5cb5b"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x000000000000000000000000c30db0543412c6881a543390d2c21fbbff42805b"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0x3536b8f2"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x00000000000000000000000000000000000000000000000000000000000493e0"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0x0e3d1144"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000010f0cf064dd592000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0xfd2c80ae"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000011940"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0xf27a0c92"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000015180"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0xd45c44359c45c71554143b7315cb799d817449fcd09f666a0f05f8dea23bee15435c84a9"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x000000000000000000000000000000000000000000000000000000006ae59562"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0xd45c4435b06c8f0ad772df1df9279a805f837bfd1d46876624f92282c44a0ed6ce909258"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0xd45c44353911cf3e44f6d88249b3f14697b71906121275bf7cf8c6f6b0c4db2325e61650"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854d8aa0f3194971a2a116679f7c2090f6939c8d4e01a2a8d7e41d55e5351469e630000000000000000000000000000000000000000000000000000000000000000"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854b09aa5aeb3702cfd50b6b62bc4532604938f21248a27a1d5ca736082b6819cc10000000000000000000000003658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000001"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854d8aa0f3194971a2a116679f7c2090f6939c8d4e01a2a8d7e41d55e5351469e630000000000000000000000003658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000001"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854d8aa0f3194971a2a116679f7c2090f6939c8d4e01a2a8d7e41d55e5351469e630000000000000000000000004597c97a43dfbb4a398e2b16aa9ce61f90d801dd"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854d8aa0f3194971a2a116679f7c2090f6939c8d4e01a2a8d7e41d55e5351469e63000000000000000000000000ee27bbebce601c882d6778a3352ffff95289493f"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854d8aa0f3194971a2a116679f7c2090f6939c8d4e01a2a8d7e41d55e5351469e63000000000000000000000000b65e3faba1277bf5b9de6bebfe584457935384ac"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854d8aa0f3194971a2a116679f7c2090f6939c8d4e01a2a8d7e41d55e5351469e6300000000000000000000000083171829db02890e9696951baa2e43500292b921"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854d8aa0f3194971a2a116679f7c2090f6939c8d4e01a2a8d7e41d55e5351469e6300000000000000000000000006d2ab1ed0c25b0629d277afd6fd928d232d41b2"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854d8aa0f3194971a2a116679f7c2090f6939c8d4e01a2a8d7e41d55e5351469e630000000000000000000000008ce84e9fa0101d317d8956d73610ad3e0e219d41"
+          },
+          "0x14ad312"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      }
+    ]
+  },
+  "operationId": "0xb06c8f0ad772df1df9279a805f837bfd1d46876624f92282c44a0ed6ce909258",
+  "predecessor": "0x9c45c71554143b7315cb799d817449fcd09f666a0f05f8dea23bee15435c84a9",
+  "executorRole": "0xd8aa0f3194971a2a116679f7c2090f6939c8d4e01a2a8d7e41d55e5351469e63",
+  "fixedRecipients": [
+    "0x4597c97a43dfbb4a398e2b16aa9ce61f90d801dd",
+    "0xee27bbebce601c882d6778a3352ffff95289493f",
+    "0xb65e3faba1277bf5b9de6bebfe584457935384ac",
+    "0x83171829db02890e9696951baa2e43500292b921",
+    "0x06d2ab1ed0c25b0629d277afd6fd928d232d41b2",
+    "0x8ce84e9fa0101d317d8956d73610ad3e0e219d41"
+  ],
+  "originalGovExecutorPreserved": true,
+  "zeroAddressNotGranted": true,
+  "onlyGrantedRole": "EXECUTOR_ROLE",
+  "newOracleSetter": "setUpdateLimits(80000000000000000000000,14400)",
+  "innerCalls": 7,
+  "nonceSequence": {
+    "27": "Schedule combinedoperation now, no parameter/authority change",
+    "28": "Execute already queued original50%/20h atitsReady",
+    "29": "ExistingGOV3/5 bootstraps combinedoperation afternewReady andpredecessorDone"
+  },
+  "delaySeconds": 86400,
+  "membershipScope": "Fixedsnapshot ofcurrent5owners+userscript, not dynamically tracked; laterSafeownerchanges need separate role governance",
+  "executorScope": "All readyTimelockoperations with satisfiedpredecessor, not just thisOraclechange",
+  "bootstrap": "Recipients have noauthority to execute their grant before it takes effect; existingGOV executes this one last step",
+  "primaryFork": {
+    "passed": 5,
+    "failed": 0,
+    "scope": "ActualdeployedSafe local ownerimpersonation ->Timelock ->Oracle; all6 individualexecution androleboundaries, bootstrap/delay/predecessor, seven-call rollback, stateunchanged",
+    "harnessSha256": "ba8791597b6d2aa405c8c883d0bfa5a738d0bde64adc2338c20fe86b0caaa370",
+    "logSha256": "4618e720f7f95123eec2b208a2bd33b1381cac17ff3c55b839ec9187082c46b0"
+  },
+  "independentC": {
+    "model": "GPT-6 Astra",
+    "effort": "High",
+    "passed": 5,
+    "failed": 0,
+    "reportSha256": "bbb2c7ce7a62b9b15f092d25d48cf5c81ee3938334cb629ac0070652e837c643",
+    "logSha256": "76451ecc9e9b5505d220809ad16df9d86611ed9e24dd0d039ec4d01bca80b965",
+    "primaryAgentEvidenceUse": "READ C rawlog/report, not claimed as ownRUN"
+  },
+  "sourceBaseline": {
+    "sourceHead": "5c80f4e6031f454a1bec7cf1035e0a81474ca87f",
+    "files": {
+      "contracts/Oracle.sol": "1bf3fc662f646da66cbcf4e7831808d2b5d079ad44639f3cf0a2a432bc61085f",
+      "contracts/access/GuardedOwnableUpgradeable.sol": "c9dfe159243770cc433e8677239c912ea01b735c6499d86fe815ad02dc01451d",
+      "lib/openzeppelin-contracts/governance/TimelockController.sol": "50265193f9ded275033a7b87cd4f6d883f77154b000bf1c5ca7b805052b855c4",
+      "lib/openzeppelin-contracts/access/AccessControl.sol": "97abba9ae4ee97f16f17b7b688d90f6f1195b79edfba344eacc58406e088b51e",
+      "deployments/mainnet/v4/Oracle.json": "45b6c46908420041ad091697d3a08b8662c4982e3408fc24437f4dae8a8fe315",
+      "deployments/mainnet/v4/TimelockController.json": "ca5bf11a9ff22879dcc12233aca290c38736072df940efe60db056f30b64d144"
+    }
+  },
+  "designAmendmentSha256": "a7ce1ea6fe44e40fbf0a4360248f7243035337352c7326591a2480f5fc74e5a0",
+  "notRun": {
+    "realGUIAndFullPendingQueues": "NOT RUN",
+    "independentSafeIdentityCertification": "NOT VERIFIED",
+    "formalAFinalAcceptance": "NOT CLAIMED",
+    "fullCIFormalUpgradePipeline": "NOT RUN; no source/ABI/storage/implementationchange",
+    "signingServiceSubmissionBroadcastDeploymentGitCommitPush": "NOT PERFORMED"
+  },
+  "signingAndExecutionRechecks": [
+    "Nonce andallcompetingSafeproposals, Safeaddress/network andcurrentowners/threshold",
+    "Fixedsixrecipients stillmatchhumanintent; Safeownerchanges do not updategrants",
+    "Old50operationPending/Done, previous4h-onlyoperationstillUnset, newoperationstate/Ready/dependency",
+    "Oracleowner/codeidentity, TLroleadmin/GOVroles/minDelay andconflictinggovernance",
+    "ActualSafeenvelope includingnonce/gas needs freshsignatures; cannotreuse old27 signatures"
+  ],
+  "researchEvidenceDirectory": "/Volumes/project/workspace/faroo-contracts-reserch/architecture-hardening/oracle-4h-executors-20261030"
+}

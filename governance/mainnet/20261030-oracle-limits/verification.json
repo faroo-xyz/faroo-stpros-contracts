@@ -1,0 +1,242 @@
+{
+  "status": "VERIFIED UNSIGNED PREPARATION; READY FOR OWNER REVIEW",
+  "scope": "Exact transaction payload, mainnet read-only preparation and local fork mechanism. Not signing approval, submission, or broadcast.",
+  "operationId": "0x9c45c71554143b7315cb799d817449fcd09f666a0f05f8dea23bee15435c84a9",
+  "sourceHead": "5a94197ec0e670588fba01e530f63ff5f73c1012",
+  "preparationPin": {
+    "number": 21657930,
+    "hash": "0x228cd219d18fc54a8f0e7b8b54b59b50510ed84399b49c7a1f87f85accafb361",
+    "timestamp": 1793342314
+  },
+  "lastLiveRecheck": {
+    "status": "PASS",
+    "pin": {
+      "number": 21658372,
+      "hash": "0xe58dd317710685395076ada95a9da9b37bf6f0e58faf1e4c4f69d1848eaa644f",
+      "timestamp": 1793342848
+    },
+    "checks": {
+      "preparationBlockStillCanonical": true,
+      "ownerTimelock": true,
+      "oldAprUnchanged": true,
+      "hardCeiling": true,
+      "absoluteCap": true,
+      "interval": true,
+      "delay": true,
+      "operationUnset": true,
+      "safeNonce": true,
+      "safeThreshold": true,
+      "safeOwners": true,
+      "govProposer": true,
+      "govExecutor": true,
+      "oracleImplementation": true
+    },
+    "reads": [
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0x8da5cb5b"
+          },
+          "0x14a7b04"
+        ],
+        "result": "0x000000000000000000000000c30db0543412c6881a543390d2c21fbbff42805b"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0x3536b8f2"
+          },
+          "0x14a7b04"
+        ],
+        "result": "0x00000000000000000000000000000000000000000000000000000000000493e0"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0x314483f1"
+          },
+          "0x14a7b04"
+        ],
+        "result": "0x000000000000000000000000000000000000000000000000000000000007a120"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0x0e3d1144"
+          },
+          "0x14a7b04"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000010f0cf064dd592000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0xfd2c80ae"
+          },
+          "0x14a7b04"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000011940"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0xf27a0c92"
+          },
+          "0x14a7b04"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000015180"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0xd45c44359c45c71554143b7315cb799d817449fcd09f666a0f05f8dea23bee15435c84a9"
+          },
+          "0x14a7b04"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca",
+            "data": "0xaffed0e0"
+          },
+          "0x14a7b04"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000019"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca",
+            "data": "0xe75235b8"
+          },
+          "0x14a7b04"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000003"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca",
+            "data": "0xa0e67e2b"
+          },
+          "0x14a7b04"
+        ],
+        "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000050000000000000000000000004597c97a43dfbb4a398e2b16aa9ce61f90d801dd000000000000000000000000ee27bbebce601c882d6778a3352ffff95289493f000000000000000000000000b65e3faba1277bf5b9de6bebfe584457935384ac00000000000000000000000083171829db02890e9696951baa2e43500292b92100000000000000000000000006d2ab1ed0c25b0629d277afd6fd928d232d41b2"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854b09aa5aeb3702cfd50b6b62bc4532604938f21248a27a1d5ca736082b6819cc10000000000000000000000003658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca"
+          },
+          "0x14a7b04"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000001"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854d8aa0f3194971a2a116679f7c2090f6939c8d4e01a2a8d7e41d55e5351469e630000000000000000000000003658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca"
+          },
+          "0x14a7b04"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000001"
+      },
+      {
+        "method": "eth_getStorageAt",
+        "params": [
+          "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+          "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc",
+          "0x14a7b04"
+        ],
+        "result": "0x00000000000000000000000009c5ec5eb4e717c3c472d8c89812b7fad32929b5"
+      }
+    ],
+    "scope": "Fresh observation, not a lock on future Safe nonce, queue, or chain state; no writes."
+  },
+  "sourceBaseline": {
+    "sourceHead": "5a94197ec0e670588fba01e530f63ff5f73c1012",
+    "files": {
+      "contracts/Oracle.sol": "1bf3fc662f646da66cbcf4e7831808d2b5d079ad44639f3cf0a2a432bc61085f",
+      "contracts/access/GuardedOwnableUpgradeable.sol": "c9dfe159243770cc433e8677239c912ea01b735c6499d86fe815ad02dc01451d",
+      "deployments/mainnet/v4/Oracle.json": "45b6c46908420041ad091697d3a08b8662c4982e3408fc24437f4dae8a8fe315",
+      "deployments/mainnet/v4/TimelockController.json": "ca5bf11a9ff22879dcc12233aca290c38736072df940efe60db056f30b64d144"
+    }
+  },
+  "reviewedFrozenFiles": {
+    "01-schedule.safe.json": "052d8ae6f5c90926f3259d6a45e8f3ac3678d3769432c4edd4852bacb58f8635",
+    "02-execute.safe.json": "d351ef7e8a50c885d54e1ee964443be15c223413165caf40971b3c11742b4236",
+    "decoded-plan.json": "77f3ae9d41eff7980dd60957b674e9c2ce59b1045c68e3c67d84ee0e1ebb44b3"
+  },
+  "primaryFork": {
+    "status": "PASS",
+    "testsPassed": 6,
+    "failed": 0,
+    "skipped": 0,
+    "scope": "Deployed Safe approveHash/v=1 local owner impersonation -> Timelock -> Oracle. No genuine signatures.",
+    "export": "/private/tmp/faroo-native-20261030T063653154176Z",
+    "command": "tools/verify/run.sh /private/tmp/faroo-native-20261030T063653154176Z FAROO_FORK_RPC_MAINNET=http://127.0.0.1:56311 forge test --offline --match-contract OracleLimitPackageTest --skip SlpPharosProxy --skip SlpPharosRewardsVault -vv",
+    "harnessSha256": "c1f00d73ca51cd7f9747a84fcd28a00ae3d1ca5405803199b8ca7a70ef876757",
+    "logSha256": "a23f15d383c145bc1b59f01c5b5152e418b30e7ce9cf8bb481eb72563abdec90",
+    "cases": [
+      "Exact Safe files/operation identity",
+      "Safe schedule + ready time + early/replay rejection + execution",
+      "Direct GOV setter rejected",
+      "Second setter invalid rolls back first",
+      "Hard 50% ceiling retained",
+      "Pinned whole reward balance fits new allowance; canUpdate advisory only"
+    ]
+  },
+  "independentC": {
+    "model": "GPT-6 Astra",
+    "effort": "High",
+    "status": "PASS — SECURITY VERIFICATION",
+    "scope": "Frozen unsigned payload and pinned Timelock-to-Oracle execution, not Safe identity certification or human approval.",
+    "testsPassed": 4,
+    "failed": 0,
+    "reportSha256": "4bc288bcfbde3b01390d2e6db2a5f08a882480e0514d2471415d9b0d672f741b",
+    "logSha256": "e97fbe92c2faed9a89ffe9d3d88bc1e191f097d50c31f8680286abf2fde8f1bb",
+    "builderStructure": "PASS; same recursive field/type shape as executed historical package"
+  },
+  "notRun": {
+    "guiImport": "NOT RUN",
+    "fullSafeAndTimelockQueueInventory": "NOT RUN",
+    "independentlyApprovedSafeIdentityManifest": "INCOMPLETE; no identity certification claimed",
+    "fullCIAndFormal": "NOT RUN; no source/ABI/storage/implementation change",
+    "upgradeMigration": "N/A; no upgrade",
+    "formalAFinalAcceptance": "NOT CLAIMED",
+    "humanSignaturesAndOnchainExecution": "NOT PERFORMED"
+  },
+  "operationalPreconditions": [
+    "Before signing refresh network, GOV owners/threshold/nonce, Timelock delay/roles and Oracle owner/implementation.",
+    "Review conflicting pending Safe/Timelock operations; preparation does not certify a complete queue inventory.",
+    "Execute 01 schedule first; parameters change only in 02 after this operation is Ready, not at signing/file creation.",
+    "Use identical arrays, order, zero predecessor and salt for both steps; verify operation not cancelled or Done.",
+    "50% is gross reporting APR; 80000 PROS is only an absolute cap; actual allowance and real rewards still govern."
+  ],
+  "noPublicWrites": true,
+  "noCommitOrPush": true,
+  "researchEvidenceDirectory": "/Volumes/project/workspace/faroo-contracts-reserch/architecture-hardening/oracle-rate-20261030"
+}

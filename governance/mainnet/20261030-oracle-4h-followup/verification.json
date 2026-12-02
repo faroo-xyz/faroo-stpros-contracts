@@ -1,0 +1,226 @@
+{
+  "status": "VERIFIED UNSIGNED NO-CANCEL FOLLOW-UP; READY FOR OWNER REVIEW",
+  "scope": "Exact files, fixed mainnet observations, local deployed Safe-to-Timelock-to-Oracle mechanism; not human signing approval or production execution",
+  "sourceHead": "5c80f4e6031f454a1bec7cf1035e0a81474ca87f",
+  "preparationPin": {
+    "number": 21678497,
+    "hash": "0x650a6bcaccb9c52f59ca8b018b055f08d61127e65e9b3a0a5bd62146fcce36e7",
+    "timestamp": 1793363438
+  },
+  "finalRecheck": {
+    "status": "PASS",
+    "pin": {
+      "number": 21678837,
+      "hash": "0xd11dd2bd1a82f66e20fa0767041c10af671015c5b013aa7cae56e6d504bf7933",
+      "timestamp": 1793363780
+    },
+    "checks": {
+      "nonce27": true,
+      "threshold3": true,
+      "ownersUnchanged": true,
+      "oracleOwner": true,
+      "apr30": true,
+      "cap80000": true,
+      "interval20h": true,
+      "delay86400": true,
+      "oldStillPending": true,
+      "newUnset": true,
+      "govRoles": true
+    },
+    "reads": [
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca",
+            "data": "0xaffed0e0"
+          },
+          "0x14acaf5"
+        ],
+        "result": "0x000000000000000000000000000000000000000000000000000000000000001b"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca",
+            "data": "0xe75235b8"
+          },
+          "0x14acaf5"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000003"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca",
+            "data": "0xa0e67e2b"
+          },
+          "0x14acaf5"
+        ],
+        "result": "0x000000000000000000000000000000000000000000000000000000000000002000000000000000000000000000000000000000000000000000000000000000050000000000000000000000004597c97a43dfbb4a398e2b16aa9ce61f90d801dd000000000000000000000000ee27bbebce601c882d6778a3352ffff95289493f000000000000000000000000b65e3faba1277bf5b9de6bebfe584457935384ac00000000000000000000000083171829db02890e9696951baa2e43500292b92100000000000000000000000006d2ab1ed0c25b0629d277afd6fd928d232d41b2"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0x8da5cb5b"
+          },
+          "0x14acaf5"
+        ],
+        "result": "0x000000000000000000000000c30db0543412c6881a543390d2c21fbbff42805b"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0x3536b8f2"
+          },
+          "0x14acaf5"
+        ],
+        "result": "0x00000000000000000000000000000000000000000000000000000000000493e0"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0x0e3d1144"
+          },
+          "0x14acaf5"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000010f0cf064dd592000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+            "data": "0xfd2c80ae"
+          },
+          "0x14acaf5"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000011940"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0xf27a0c92"
+          },
+          "0x14acaf5"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000015180"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0xd45c44359c45c71554143b7315cb799d817449fcd09f666a0f05f8dea23bee15435c84a9"
+          },
+          "0x14acaf5"
+        ],
+        "result": "0x000000000000000000000000000000000000000000000000000000006ae59562"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0xd45c44353911cf3e44f6d88249b3f14697b71906121275bf7cf8c6f6b0c4db2325e61650"
+          },
+          "0x14acaf5"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000000"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854b09aa5aeb3702cfd50b6b62bc4532604938f21248a27a1d5ca736082b6819cc10000000000000000000000003658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca"
+          },
+          "0x14acaf5"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000001"
+      },
+      {
+        "method": "eth_call",
+        "params": [
+          {
+            "to": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+            "data": "0x91d14854d8aa0f3194971a2a116679f7c2090f6939c8d4e01a2a8d7e41d55e5351469e630000000000000000000000003658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca"
+          },
+          "0x14acaf5"
+        ],
+        "result": "0x0000000000000000000000000000000000000000000000000000000000000001"
+      }
+    ]
+  },
+  "operationId": "0x3911cf3e44f6d88249b3f14697b71906121275bf7cf8c6f6b0c4db2325e61650",
+  "predecessor": "0x9c45c71554143b7315cb799d817449fcd09f666a0f05f8dea23bee15435c84a9",
+  "nonceSequence": {
+    "27": "Schedule new4h now; original onchain operation retained",
+    "28": "Original50%/20h executeBatch after original Ready; re-sign for nonce28",
+    "29": "New4h execute after its own Ready and predecessorDone"
+  },
+  "onlyNewOracleCall": {
+    "target": "0x051713fd66845a13bf23baca008c5c22c27ccb58",
+    "value": "0",
+    "data": "0x87f4655b0000000000000000000000000000000000000000000010f0cf064dd5920000000000000000000000000000000000000000000000000000000000000000003840",
+    "decoded": "setUpdateLimits(80000000000000000000000,14400)"
+  },
+  "newDelay": 86400,
+  "originalQueueCancellation": false,
+  "originalReadyTimeUnchanged": true,
+  "parameterEffect": "Only the final execute updates interval immediately; schedule/signing do not. lastUpdateAt unchanged, no automatic reward report.",
+  "primaryTests": {
+    "passed": 4,
+    "failed": 0,
+    "skipped": 0,
+    "runBy": "Primary Codex",
+    "harnessSha256": "1de73327c730f081ffea79eac66750292cf3585b6c753b17bd9d9e0628c2d562",
+    "logSha256": "220ce0e537cae30c211f040c0cdb23554241d8dce577b3476d0a3f837b9227c9",
+    "scope": "Actual deployed Safe local owner impersonation/approveHash-v1; schedule27, originalexecute28, newexecute29; timing/permission/predecessor/replay and unchanged bookkeeping"
+  },
+  "independentC": {
+    "model": "GPT-6 Astra",
+    "effort": "High",
+    "passed": 5,
+    "failed": 0,
+    "skipped": 0,
+    "reportSha256": "29e7a3cd1a74fe1e942d251cb8cc0c45b49e808192c198c771b5c46fd58a942d",
+    "logSha256": "9522bf4de1f1afff12a15d4fafb2b026900e400ab0af9b1c0802af8cfeb0ec6f",
+    "primaryAgentEvidenceUse": "READ independently executed C log; not claimed as primary RUN"
+  },
+  "sourceBaseline": {
+    "sourceHead": "5c80f4e6031f454a1bec7cf1035e0a81474ca87f",
+    "files": {
+      "contracts/Oracle.sol": "1bf3fc662f646da66cbcf4e7831808d2b5d079ad44639f3cf0a2a432bc61085f",
+      "contracts/access/GuardedOwnableUpgradeable.sol": "c9dfe159243770cc433e8677239c912ea01b735c6499d86fe815ad02dc01451d",
+      "deployments/mainnet/v4/Oracle.json": "45b6c46908420041ad091697d3a08b8662c4982e3408fc24437f4dae8a8fe315",
+      "deployments/mainnet/v4/TimelockController.json": "ca5bf11a9ff22879dcc12233aca290c38736072df940efe60db056f30b64d144"
+    }
+  },
+  "notRun": {
+    "actualGUIImport": "NOT RUN",
+    "fullOffchainQueueInventory": "NOT RUN",
+    "independentlyApprovedSafeIdentity": "NOT VERIFIED",
+    "formalAFinalAcceptance": "NOT CLAIMED",
+    "fullCIFormalUpgradePipeline": "NOT RUN; no code/ABI/storage/implementation change",
+    "signingSubmissionBroadcastDeploymentCommitPush": "NOT PERFORMED"
+  },
+  "recheckAtSigning": [
+    "Network/Safe address, currentnonce, owners/threshold and competing proposals",
+    "Timelock delay and GOV roles; Oracle owner/code identity",
+    "Original operation still Pending or Done, never cancelled; new operation status and exact dependency",
+    "Actual Safe nonce changes require new signatures. The Builder JSON does not lock nonce."
+  ],
+  "withdrawnDraft": "Earlier cancel-and-requeue draft was withdrawn after user clarification; its Safe JSONs disabled. No public cancellation occurred.",
+  "researchEvidenceDirectory": "/Volumes/project/workspace/faroo-contracts-reserch/architecture-hardening/oracle-4h-followup-20261030"
+}

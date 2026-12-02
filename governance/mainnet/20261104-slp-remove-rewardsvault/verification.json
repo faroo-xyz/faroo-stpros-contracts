@@ -1,0 +1,114 @@
+{
+  "status": "VERIFIED UNSIGNED PREPARATION; READY FOR OWNER REVIEW",
+  "scope": "Exact transaction payload, mainnet read-only preparation and local fork rehearsal of the direct-executor path. Not signing approval, submission, or broadcast.",
+  "operationId": "0x8e4832bd29d7a3437b4fe43f6ad4966254dcb9ab0dbe7902b53af0c0d614238f",
+  "sourceHead": "3bd99bc8be038076963895ab8fec0e94891a11c3",
+  "preparationPin": {
+    "number": 22060866,
+    "hash": "0x300f393bcac3978ab8d1e4a5cf48309eba81487f94a592283dc586e94fab2349",
+    "timestamp": 1793761489
+  },
+  "liveReadChecks": {
+    "status": "PASS",
+    "checks": {
+      "distributorOwnerTimelock": true,
+      "whitelistMatchesReleaseRecord": true,
+      "rewardsVaultWhitelisted": true,
+      "oracleReporterRewardsVault": true,
+      "notPaused": true,
+      "minDelay86400": true,
+      "govProposer": true,
+      "govExecutor": true,
+      "canCanceller": true,
+      "userScriptExecutor": true,
+      "govMembersExecutor": true,
+      "operationUnset": true,
+      "hashOperationBatchMatches": true,
+      "govScheduleEthCallAccepted": true,
+      "timelockSetSlpsEthCallAccepted": true,
+      "executorExecuteBeforeReadyRefused": true,
+      "noRoleExecuteRefused": true,
+      "codeHashesMatchDeploymentRecords": true,
+      "safeSnapshot": {
+        "nonce": 30,
+        "threshold": 3,
+        "owners": 5
+      }
+    },
+    "limitations": "Public RPC strips revert data from eth_call errors, so refusals are recorded as observed without reason text. Authority is evidenced by hasRole and pinned runtime hashes, not by an independently approved Safe identity manifest."
+  },
+  "forkRehearsal": {
+    "status": "PASS",
+    "baseBlock": 22060866,
+    "chainIdObserved": 1672,
+    "export": "/private/tmp/faroo-native-20261104T030746719108Z",
+    "command": "tools/verify/run.sh /private/tmp/faroo-native-20261104T030746719108Z anvil --fork-url https://rpc.pharos.xyz --fork-block-number 22060866 --accounts 0 --port 47814 --silent",
+    "driver": "faroo-contracts-reserch/architecture-hardening/slp-whitelist-removal-20261104/fork_rehearsal.py",
+    "driverSha256": "4ea91f6d7a41dc1459e67a99ab6dd6139c82b6800dc04b5a8e6a70282f96451d",
+    "resultSha256": "752123fd54ab1f8eaf769f7dd0c2713ece2b89639cf8b8d5c1c60026bf44298c",
+    "steps": [
+      "RewardsVault whitelisted and operation Unset at fork base",
+      "Non-proposer scheduleBatch refused",
+      "GOV Safe scheduleBatch mined; readyTimestamp = schedule block + 86400; not Ready before",
+      "Authorized executor executeBatch before Ready refused",
+      "After time advance: owner-side executor address 0x8Ce8...9d41 executed executeBatch directly, no Safe round",
+      "Exactly one SlpWhitelistUpdated(RewardsVault, false); 3 entries remain; operation Done; distributor balance, owner and keeper unchanged"
+    ],
+    "localOnlyManipulations": [
+      "anvil_impersonateAccount",
+      "anvil_setBalance on the three simulated senders",
+      "evm_setNextBlockTimestamp",
+      "evm_mine"
+    ],
+    "limitations": "Mechanism rehearsal in an approved export with empty environment and zero generated accounts; no genuine signatures, no Safe service interaction, and nothing sent to any public endpoint except read calls."
+  },
+  "directExecute": {
+    "noSecondSafeBundle": "Per owner instruction 2026-11-04 the delayed execution is sent directly by an EXECUTOR_ROLE address; no 02-execute.safe.json exists in this package.",
+    "executorsVerifiedAtPin": {
+      "0x8ce84e9fa0101d317d8956d73610ad3e0e219d41": true,
+      "0x4597c97a43dfbb4a398e2b16aa9ce61f90d801dd": true,
+      "0xee27bbebce601c882d6778a3352ffff95289493f": true,
+      "0xb65e3faba1277bf5b9de6bebfe584457935384ac": true,
+      "0x83171829db02890e9696951baa2e43500292b921": true,
+      "0x06d2ab1ed0c25b0629d277afd6fd928d232d41b2": true,
+      "0x3658e00f5ddb9fa0c7e9820e8d16c3c17eab73ca": true
+    },
+    "calldata": "0xe38335e500000000000000000000000000000000000000000000000000000000000000a000000000000000000000000000000000000000000000000000000000000000e00000000000000000000000000000000000000000000000000000000000000120000000000000000000000000000000000000000000000000000000000000000015c35d5d2f115cb47a69d925b6550c27d40bb60429fb6e23dc83c36193beb6e90000000000000000000000000000000000000000000000000000000000000001000000000000000000000000f772b375f93650f798bf724ce7a9a45c9e7a579f00000000000000000000000000000000000000000000000000000000000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000100000000000000000000000000000000000000000000000000000000000000200000000000000000000000000000000000000000000000000000000000000084c6e6184a000000000000000000000000000000000000000000000000000000000000004000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001000000000000000000000000d0c44d3079e97ff285dd7a3e4e0246320a9487e500000000000000000000000000000000000000000000000000000000",
+    "target": "0xc30db0543412c6881a543390d2c21fbbff42805b",
+    "value": "0"
+  },
+  "sourceBaseline": {
+    "sourceHead": "3bd99bc8be038076963895ab8fec0e94891a11c3",
+    "files": {
+      "contracts/SlpDistributor.sol": "fbba35b3c3d8f675e3c40993da9e72cb3819c0e8f531add8900ba7557f717807",
+      "contracts/access/GuardedOwnableUpgradeable.sol": "c9dfe159243770cc433e8677239c912ea01b735c6499d86fe815ad02dc01451d",
+      "deployments/mainnet/v4/SlpDistributor.json": "5666c6e352d1da10391ab871a004b185fc2dcd68b1634d9ff1cfa1d2602771bb",
+      "deployments/mainnet/v4/SlpDistributor_Implementation.json": "ca41eeca80a7a8a14626bb26cd439d6b8976aca23cbde7caa9a567952976e5dd",
+      "deployments/mainnet/v4/TimelockController.json": "ca5bf11a9ff22879dcc12233aca290c38736072df940efe60db056f30b64d144"
+    }
+  },
+  "notRun": {
+    "guiImport": "NOT RUN",
+    "fullSafeAndTimelockQueueInventory": "NOT RUN",
+    "independentlyApprovedSafeIdentityManifest": "INCOMPLETE; no identity certification claimed",
+    "independentCAndDReview": "NOT RUN; single-whitelist-entry parameter change, owner may request one",
+    "fullCIAndFormal": "NOT RUN; no source/ABI/storage/implementation change",
+    "humanSignaturesAndOnchainExecution": "NOT PERFORMED"
+  },
+  "operationalPreconditions": [
+    "Before signing, refresh network, GOV owners/threshold/nonce, Timelock delay/roles, SlpDistributor owner and implementation, and that the RewardsVault is still whitelisted.",
+    "Review conflicting pending Safe/Timelock operations; this preparation does not certify a complete queue inventory.",
+    "Execute the 01 schedule first; the whitelist changes only in the direct executeBatch after this operation is Ready.",
+    "Use the exact executeCalldata from decoded-plan.json with zero value to the Timelock from an address verified to hold EXECUTOR_ROLE; verify the operation is Ready, not cancelled and not Done.",
+    "After the removal, keeper distributions may no longer target the RewardsVault; re-adding it requires a new authorized Timelock operation."
+  ],
+  "postconditions": [
+    "isSlp(0xd0c44d3079e97ff285dd7a3e4e0246320a9487e5) == false",
+    "getSlps() returns the other three entries only",
+    "isOperationDone(operationId) == true",
+    "Oracle slp(), keeper, pause state and all code identities unchanged"
+  ],
+  "noPublicWrites": true,
+  "noCommitOrPush": true,
+  "researchEvidenceDirectory": "/Volumes/project/workspace/faroo-contracts-reserch/architecture-hardening/slp-whitelist-removal-20261104"
+}
